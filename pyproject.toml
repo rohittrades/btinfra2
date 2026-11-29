@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "btinfra"
+version = "0.0.1"
+description = "Modular event-driven backtesting infrastructure for SuperTrader"
+requires-python = ">=3.12"
+dependencies = [
+    "pandas==3.0.1",
+    "numpy==2.4.3",
+    "pyarrow==23.0.1",
+    "requests==2.34.2",
+]
+
+[project.optional-dependencies]
+live = ["kiteconnect", "keyring", "python-dotenv"]
+report = ["quantstats"]
+
+[tool.setuptools.packages.find]
+include = ["btinfra*"]

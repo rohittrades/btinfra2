@@ -1,0 +1,17 @@
+# btinfra core — pinned to the versions proven on this interpreter (py3.14).
+# The whole point of the "lean custom core" choice: nothing here fights the
+# bleeding-edge stack. Backtest frameworks (vectorbt/zipline/backtrader) are
+# deliberately NOT dependencies.
+pandas==3.0.1
+numpy==2.4.3
+pyarrow==23.0.1
+# HTTP client for the liveohlc / feature services (data/http.py)
+requests==2.34.2
+
+# --- optional extras (install explicitly; not required for a backtest) ---
+# Live data source (KiteSource):
+#   kiteconnect
+#   keyring
+#   python-dotenv
+# Reporting tearsheet (metrics layer falls back to built-ins if absent):
+#   quantstats

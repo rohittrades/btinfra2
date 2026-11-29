@@ -1,0 +1,192 @@
+# btinfra2
+
+The **engine core of [btinfra](../btinfra)**, without its strategies or its
+research tooling: a modular, **event-driven** backtester for the SuperTrader
+projects. Price data comes from the **liveohlc API**, which serves stocks,
+indices, and equal-weight synthetic indices off the shared `kitedataloader`
+store.
+
+The Python package is still named `btinfra`, so `import btinfra as bt` works as
+it did there. Each repo has its own `venv/`, so the two never collide.
+
+> **New here?**
+> - [WALKTHROUGH.md](WALKTHROUGH.md): a guided tour of the code, one piece at a
+>   time, with runnable examples.
+> - [ARCHITECTURE.md](ARCHITECTURE.md): the reference map, covering data flow,
+>   the per-bar loop, and how to add a strategy or a data source.
+
+## What was carried over, and what was left behind
+
+Taken from btinfra at `a0b0903` (branch `cross_tf_trade_conti`, 2026-09-08).
+None of the package files had uncommitted changes.
+
+| Kept | Left in btinfra |
+|---|---|
+| data layer: `ApiSource`, `LocalParquetSource`, `KiteSource`, calendar, universe, `FeatureAPI` | every strategy, including the built-in buy-and-hold, SMA crossover and momentum examples |
+| engine, execution (costs, slippage), portfolio | `SequenceClient` (the db_builder `:7501` client) |
+| strategy base class + registry | the regime test matrix (`regimes.py`) and its runner |
+| equity-curve metrics + tearsheet | the ENTRY metrics tier and trade-log scoring |
+| runner (`RunConfig`, `run`, `sweep`) | scan, backtest and chart scripts; PLAYBOOK, METRICS, REGIME_TESTING, STRATEGIES docs |
+| smoke tests (rewired to their own throwaway strategies) | git history |
+
+## Design at a glance
+
+- **Event-driven engine**: a real per-bar simulation loop (honest look-ahead
+  handling, path-dependent logic), with signal math vectorized inside strategies
+  for speed.
+- **N-position portfolio from day one**: single-name is just N=1;
+  cross-sectional (rank across a universe) is first-class.
+- **Lean custom core**: pandas, numpy and pyarrow only. No heavyweight backtest
+  framework (they don't run cleanly on py3.14 / pandas 3.0 anyway).
+- **One `DataSource` seam**: price data comes from the **liveohlc API**
+  (`ApiSource`, the default; there is no automatic parquet fallback).
+  `LocalParquetSource` and `KiteSource` sit behind the same seam, so swapping
+  sources is a one-line config change.
+
+## Quick start
+
+**Prerequisite:** the liveohlc API must be running (default
+`http://127.0.0.1:8765`; override via `LIVEOHLC_BASE_URL`). If it's down, runs
+fail loudly.
+
+```bash
+python3 -m venv venv
+./venv/bin/pip install -e .
+./venv/bin/python scripts/smoke/smoke_engine.py     # engine vs hand-computed numbers (reads parquet, no API)
+./venv/bin/python scripts/smoke/smoke_features.py   # feature seam (fully offline)
+./venv/bin/python scripts/smoke/smoke_data.py       # parquet store integrity (+ API catalog)
+./venv/bin/python scripts/smoke/smoke_api.py        # API source vs parquet (needs liveohlc up)
+```
+
+> **Known failure: `smoke_api.py` step 3.** Since liveohlc's 2026-08-26 change,
+> `to_date` is a point-in-time cutoff: a bar is returned only once it has
+> *closed*. So `to_date=<date>T00:00:00` with `interval=day` no longer returns
+> that day. `DataSource.get` documents `end` as inclusive and
+> `LocalParquetSource` still honours that, so the two sources disagree on the
+> last bar of a day window. That breaks step 3's api-vs-local equality check.
+> This is carried over from btinfra unchanged; picking one convention is still
+> an open decision. See the note at the top of `btinfra/data/api.py`.
+
+## Writing and running a strategy
+
+No strategies are registered out of the box. Subclass `Strategy`, register it
+by name, and run it from a `RunConfig`:
+
+```python
+import btinfra as bt
+from btinfra.strategy import Strategy, register
+
+@register("my_strategy")                 # makes it runnable by name
+class MyStrategy(Strategy):
+    def __init__(self, lookback: int = 20):
+        self.lookback = lookback
+
+    def prepare(self, panel):            # optional: vectorized, once, over the whole panel
+        ...
+
+    def on_bar(self, ctx):               # every bar; sees only data <= ctx.i
+        ...                              # return {symbol: weight} (the full book) or None to hold
+
+# Single name
+res = bt.run(bt.RunConfig(
+    name="reliance_demo", strategy="my_strategy", strategy_params={"lookback": 40},
+    symbols=["RELIANCE"], interval="day", start="2018-01-01", end="2024-12-31",
+    product="delivery", slippage_bps=1.0,
+))
+print(res.summary())                     # metrics + path to persisted artifacts
+
+# A whole index universe
+bt.run(bt.RunConfig(name="n50_demo", strategy="my_strategy", universe="nifty50",
+                    interval="day", start="2018-01-01", end="2024-12-31"))
+
+# The equal-weight NIFTY50 synthetic index as one instrument (API only)
+bt.run(bt.RunConfig(name="n50_ew_demo", strategy="my_strategy", symbols=["NIFTY50"],
+                    instrument_type="index", mode="equalwt",
+                    interval="day", start="2020-01-01", end="2024-12-31"))
+```
+
+The return-value rules, the `BarContext` accessors, and same-bar close fills
+(`pop_close_fills` / `pop_close_fill_prices`, for stops) are covered in
+[ARCHITECTURE.md §7](ARCHITECTURE.md#7-writing-a-new-strategy) and
+[`btinfra/strategy/base.py`](btinfra/strategy/base.py). `bt.sweep(...)` grids
+over `strategy_params`.
+
+## Layout
+
+```
+btinfra/
+  config.py            paths, intervals, constants
+  data/                DataSource seam + calendar + universe
+    base.py            DataSource protocol, canonical frame
+    api.py             ApiSource: liveohlc API (THE OHLCV source)
+    local.py           LocalParquetSource (direct parquet; opt-in only)
+    kite.py            KiteSource (live; future toggle)
+    factory.py         make_source("api" | "local" | "kite")
+    calendar.py        NSE trading-day calendar (via API /tradable-days)
+    universe.py        index constituents (via API /constituents)
+    features.py        FeatureAPI: external as-of feature reads (ctx.feature)
+    http.py            get_json: shared retrying GET for both services
+  engine/              Panel + event-driven loop + result
+  execution/           orders, Indian-equity costs, slippage
+  portfolio/           positions, cash, equity curve
+  strategy/            Strategy + BarContext + registry (no strategies)
+  metrics/             equity-curve stats + optional tearsheet
+  runner/              RunConfig + run() + param sweep
+scripts/smoke/
+  _fixtures.py         throwaway strategies the smoke tests run (not registered)
+  smoke_engine.py      engine vs hand-computed numbers
+  smoke_features.py    feature seam, in-process fake API
+  smoke_data.py        parquet OHLCV integrity (+ API catalog)
+  smoke_api.py         API source vs parquet; index + equal-weight index
+```
+
+Backtest artifacts land in `results/` (git-ignored; override with
+`BTINFRA_RESULTS`).
+
+## Canonical bar frame
+
+Every `DataSource.get(symbol, interval, start, end)` returns a DataFrame:
+- index `datetime` (naive IST, ascending, unique),
+- columns `open, high, low, close` (float64), `volume` (int64),
+- inclusive on both range bounds (but see the `ApiSource` end-bound note
+  above); an empty range gives an empty (typed) frame.
+
+## External features
+
+A strategy can read a non-price input per bar with `ctx.feature(name)`, which
+returns a Series over this bar's tradable names, fetched **as of the current
+bar**:
+
+```
+GET {feature_base_url}/feature?name=<feat>&symbol=<sym>&as_of=<iso>  ->  {"value": <float>}
+```
+
+Point it at a service with `RunConfig(..., feature_base_url="http://127.0.0.1:8790")`.
+`TopByFeature` in `scripts/smoke/_fixtures.py` is a minimal example.
+
+> ⚠️ **No feature service exists yet, and the shape above is an assumption.** It
+> has never been checked against a running server. `FeatureAPI` defaults to the
+> liveohlc base URL, so an unconfigured `ctx.feature(...)` gets a 404 from the
+> *price* API rather than an error saying the service is missing.
+
+## Known caveats (deliberate, not bugs)
+
+- OHLCV is **split/bonus adjusted at source**, since Kite returns adjusted
+  historical candles. Dividends are *not* adjusted, so this is a price series,
+  not total return. (`<kitedataloader>/SCHEMA.md` still says "no corporate-action
+  adjustments"; that wording is stale.)
+- Index constituents (`/constituents`) are a **current** snapshot, not
+  point-in-time, so long universe backtests carry survivorship bias.
+- A few symbols (e.g. COALINDIA, ONGC) carry stray intraday timestamps on some
+  *day* bars; `ApiSource` and `LocalParquetSource` normalize day bars to
+  midnight.
+- Long/short is supported in the accounting, but cash may dip slightly negative
+  on a gap-up fill (no margin/borrow modelling).
+- `KiteSource` is stubbed and needs wiring to the keychain token before use.
+
+## liveohlc API: desired upgrades
+
+Roughly by impact: batch multi-symbol OHLCV · server-side midnight stamps on day
+bars · a coverage endpoint (first/last date without a full fetch) · a compact
+bulk transport (Arrow/Parquet/gzip) · point-in-time constituents · server-side
+chunking for long intraday pulls. Details are in btinfra's README.
