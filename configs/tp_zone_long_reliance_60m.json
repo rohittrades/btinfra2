@@ -1,0 +1,24 @@
+{
+  "name": "tp_zone_long_reliance_60m",
+  "strategy": "tp_zone_long",
+  "strategy_params": {
+    "signals": "/Users/rohitchaudhary/SuperTrader/databases/turning_points/unified_RELIANCE_60minute_2019-03-12_2026-05-29.parquet",
+    "symbol": "RELIANCE",
+    "maps": ["day", "week"],
+    "classes": ["in_band", "through_band"],
+    "tp_types": ["standard", "extended"],
+    "zone_filters": {},
+    "stop_depth_datr": 0.25,
+    "rrr": 2.5,
+    "risk_per_trade": 0.01,
+    "max_gross": 1.0,
+    "time_stop_bars": 105
+  },
+  "symbols": ["RELIANCE"],
+  "interval": "60minute",
+  "start": "2019-03-12",
+  "end": "2026-05-29T15:30:00",
+  "initial_capital": 1000000.0,
+  "product": "delivery",
+  "slippage_bps": 0.0
+}
