@@ -41,6 +41,12 @@ printed here is what an edge has to clear.
 
 Source: the parquet store by default, so a sanity check never depends on a
 server being up. `--source api` runs the same checks through liveohlc.
+
+Timeline: `--phase tune` (2015-2022) / `holdout` (2023 on) / `all` (the
+default), from `btinfra.config.PHASES`. These checks fit nothing, so running
+them over the holdout spends none of it -- but the random-entry NULL is a
+property of the period it was measured on, so compare a strategy against the
+null of the same phase, never a tuning-period null against a holdout result.
 """
 
 from __future__ import annotations
@@ -57,7 +63,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "smoke"))
 
-from btinfra.data import make_source, sample50  # noqa: E402
+from btinfra.config import PHASES, phase_window  # noqa: E402
+from btinfra.data import DataNotFound, make_source, sample50  # noqa: E402
 from btinfra.engine import BacktestEngine, Panel  # noqa: E402
 from btinfra.execution import (  # noqa: E402
     BpsSlippage, FillRequest, IndianEquityCostModel, ZeroCostModel,
@@ -97,7 +104,12 @@ def hold_one(src, member, weight: float, interval: str, start, end) -> dict | No
     its eligible window and measure the engine against the price series."""
     sym = member.tradingsymbol
     lo, hi = member.window(floor=start, ceil=end)
-    panel = Panel.build(src, [sym], interval, lo.to_pydatetime(), hi.to_pydatetime())
+    if lo >= hi:
+        return None  # eligible window falls outside this phase
+    try:
+        panel = Panel.build(src, [sym], interval, lo.to_pydatetime(), hi.to_pydatetime())
+    except (ValueError, DataNotFound):
+        return None  # no bars in this window (a stock eligible on its last day)
     if panel.n_bars < 3:
         return None
 
@@ -173,8 +185,10 @@ def check_hold(src, members, weight: float, interval: str, start, end) -> pd.Dat
     rows = [hold_one(src, m, weight, interval, start, end) for m in members]
     df = pd.DataFrame([r for r in rows if r is not None])
     n = len(df)
+    thin = len(members) - n
     print(f"  {n} stocks held {'long' if weight > 0 else 'short'}, "
-          f"{int(df.n_bars.sum()):,} bars in all")
+          f"{int(df.n_bars.sum()):,} bars in all"
+          + (f"  ({thin} skipped: under 3 bars inside this phase)" if thin else ""))
 
     ok(bool((df.n_fills == 1).all()), "exactly one fill per stock")
     ok(float(df.fill_px_err.max()) <= PAISA,
@@ -223,9 +237,11 @@ def check_hold(src, members, weight: float, interval: str, start, end) -> pd.Dat
         over = df[df.exposure > 1.0]
         print(f"    the fill is one bar late: entry gap median {df.gap_bps.median():+.1f} bps, "
               f"worst {df.gap_bps.max():+.1f} bps")
+        modal = df["from"].value_counts()
         print(f"    -> {len(over)}/{n} stocks end up over 100% invested; worst cash "
-              f"₹{df.min_cash.min():,.0f} (no margin model). 28 of the 48 share one entry "
-              "date (2010-01-04), so this is a few gaps, not a tendency")
+              f"₹{df.min_cash.min():,.0f} (no margin model). {int(modal.iloc[0])} of the {n} "
+              f"share one entry date ({modal.index[0]}), so the count is a handful of gaps "
+              "rather than a tendency -- the mechanism is the point")
         print(f"    vs the benchmark measured from the decision close: median "
               f"{df.track_bps.median():+.1f} bps, worst {df.track_bps.abs().max():,.0f} bps "
               "-- the entry gap compounded, not a modelling error")
@@ -557,7 +573,8 @@ def check_random(src, members, interval: str, start, end,
        f"random entries' mean gross return {means_arr.mean() * 100:+.3f}% is the pool's "
        f"{mu * 100:+.3f}% within sampling error (off by {drift / se:+.2f} se)")
 
-    print(f"\n  --- the null, {trials} trials x {n_entries} entries, {hold}-bar hold ---")
+    print(f"\n  --- the null, {trials} trials x {n_entries} entries, {hold}-bar hold, "
+          f"{str(panel.timeline[0])[:10]} -> {str(panel.timeline[-1])[:10]} ---")
     print(f"  per trade gross : {means_arr.mean() * 100:+.3f}%  "
           f"(trial sd {means_arr.std(ddof=1) * 100:.3f}%)")
     print(f"  per trade net   : {nets_arr.mean() * 100:+.3f}%  "
@@ -577,8 +594,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--source", default="local", choices=["local", "api"])
     ap.add_argument("--interval", default="day")
-    ap.add_argument("--start", default="2010-01-01")
-    ap.add_argument("--end", default="2026-12-02")
+    ap.add_argument("--phase", default="all", choices=sorted(PHASES),
+                    help="tune (2015-2022), holdout (2023 on) or all; see config.PHASES")
+    ap.add_argument("--start", default=None, help="overrides --phase")
+    ap.add_argument("--end", default=None, help="overrides --phase")
     ap.add_argument("--checks", default="1,2,3")
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--entries", type=int, default=200)
@@ -586,9 +605,17 @@ def main() -> None:
     ap.add_argument("--csv", default=None, help="write the per-stock hold tables here")
     args = ap.parse_args()
     wanted = {c.strip() for c in args.checks.split(",")}
+    ph_start, ph_end = phase_window(args.phase)
+    start = args.start or ph_start
+    end = args.end or ph_end
+    print(f"phase {args.phase}: {start} -> {end}"
+          + ("  (overridden)" if args.start or args.end else ""))
+    if args.phase in ("all", "holdout"):
+        print("  NOTE: this spans the holdout. Fine here -- these checks fit nothing,\n"
+              "  so they spend none of it. A strategy result must not do the same.")
 
     src = make_source(args.source)
-    usable, excluded = sample50.backtestable(as_of=args.end)
+    usable, excluded = sample50.backtestable(as_of=end, since=start)
     print(f"sample50: {len(usable)} stocks backtestable, {len(excluded)} excluded")
     for m, why in excluded:
         print(f"  - {m.symbol:<12} {why}  [{m.status}]")
@@ -599,15 +626,15 @@ def main() -> None:
     longs = shorts = None
     if "1" in wanted:
         hr("1. Buy and hold == benchmark")
-        longs = check_hold(src, usable, 1.0, args.interval, args.start, args.end)
+        longs = check_hold(src, usable, 1.0, args.interval, start, end)
     if "2" in wanted:
         hr("2. Sell and hold == minus the benchmark")
-        shorts = check_hold(src, usable, -1.0, args.interval, args.start, args.end)
+        shorts = check_hold(src, usable, -1.0, args.interval, start, end)
         if longs is not None:
             check_mirror(longs, shorts)
     if "3" in wanted:
         hr("3. Random entries reproduce the pool")
-        check_random(src, usable, args.interval, args.start, args.end,
+        check_random(src, usable, args.interval, start, end,
                      args.trials, args.entries, args.hold)
 
     if args.csv and longs is not None:

@@ -9,6 +9,22 @@ store.
 The Python package is still named `btinfra`, so `import btinfra as bt` works as
 it did there. Each repo has its own `venv/`, so the two never collide.
 
+> **The backtest timeline is 2015 → 2026, and the last three years are a
+> holdout.** Kite intraday history begins **2015-02-02** (day bars reach back to
+> 2008, but intraday is the binding constraint, so nothing here claims a longer
+> record). That span is split once and for all, in
+> [`btinfra/config.py`](btinfra/config.py) as `PHASES`:
+>
+> | phase | window | use |
+> |---|---|---|
+> | `tune` | 2015-01-01 → 2022-12-31 | 8 complete years. Fit, search, choose — everything. |
+> | `holdout` | 2023-01-01 → 2026-12-31 | 3 years. **The golden test, run once, at the end.** |
+> | `all` | 2015-01-01 → 2026-12-31 | only for work that fits nothing (engine checks, data integrity). |
+>
+> **Every look at the holdout spends it.** A threshold picked after seeing a
+> holdout number is a tuning-period threshold wearing a disguise, and there is no
+> second holdout to catch it. Use `phase_window("tune")` rather than typing dates.
+
 > **New here?**
 > - [WALKTHROUGH.md](WALKTHROUGH.md): a guided tour of the code, one piece at a
 >   time, with runnable examples.
@@ -229,7 +245,7 @@ Point it at a service with `RunConfig(..., feature_base_url="http://127.0.0.1:87
 - Long/short is supported in the accounting, but there is no margin/borrow
   modelling: a 100% target is sized at the decision close and filled at the next
   open, so it arrives as `1 + the overnight gap` and cash funds the rest
-  (measured: −6.9% of capital at worst). Shorts are never closed out.
+  (measured: −3.2% of capital at worst). Shorts are never closed out.
   [SANITY_CHECKS.md](SANITY_CHECKS.md) quantifies both.
 - `KiteSource` is stubbed and needs wiring to the keychain token before use.
 

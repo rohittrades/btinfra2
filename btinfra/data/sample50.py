@@ -117,21 +117,29 @@ def members(path: str | Path | None = None) -> list[Member]:
 def backtestable(
     path: str | Path | None = None,
     as_of: str | pd.Timestamp | None = None,
+    since: str | pd.Timestamp | None = None,
 ) -> tuple[list[Member], list[tuple[Member, str]]]:
     """Split the sample into the stocks a run can trade and the ones it cannot,
     each with a reason. Report the exclusions: they are the bias the sample was
     built to measure, and a silent drop hides it.
 
-    `as_of` keeps only stocks already eligible by that date.
+    `as_of` drops stocks not yet eligible by that date; `since` drops stocks that
+    had already stopped trading by it. Pass a run's own window as (since, as_of)
+    and the exclusion list becomes that window's bias, which is what belongs in
+    the run's output.
     """
     usable: list[Member] = []
     excluded: list[tuple[Member, str]] = []
-    cutoff = pd.Timestamp(as_of) if as_of is not None else None
+    hi = pd.Timestamp(as_of) if as_of is not None else None
+    lo = pd.Timestamp(since) if since is not None else None
     for m in members(path):
         if m.tradingsymbol is None:
             excluded.append((m, f"no price data ({m.price_source})"))
-        elif cutoff is not None and m.eligible_from > cutoff:
+        elif hi is not None and m.eligible_from > hi:
             excluded.append((m, f"not eligible until {m.eligible_from.date()}"))
+        elif lo is not None and m.last_trade_date is not None and m.last_trade_date < lo:
+            excluded.append((m, f"stopped trading {m.last_trade_date.date()}, "
+                                f"before this window"))
         else:
             usable.append(m)
     return usable, excluded

@@ -24,6 +24,22 @@ whether hand-computed numbers come back; this asks whether the engine's numbers
 **are the market's numbers**, at the scale of a real study, and whether a
 strategy result can be read against anything at all.
 
+## The timeline
+
+Default `--phase all` (2015 → 2026). **These checks fit nothing, so running them
+across the holdout spends none of it** — no threshold, no parameter and no
+decision comes out of them.
+
+The one exception to watch is the **random-entry null in check 3**: it is a
+property of the period it was measured on, not of the engine. Compare a strategy
+against the null of the *same* phase. A tuning-period null read against a holdout
+result is just two different markets being compared.
+
+```bash
+./venv/bin/python scripts/sanity_checks.py --phase tune      # 2015-2022
+./venv/bin/python scripts/sanity_checks.py --phase holdout   # 2023 on
+```
+
 ## The universe
 
 `databases/nse_universe/sample50/sample50_seed2010.csv`, read through
@@ -63,31 +79,33 @@ identities, not a tolerance:
 | reported costs == the cost model's own `charge()` | the blotter and the accounting disagree |
 | drawdown is shallower than the stock's when cash is left over, deeper when cash was borrowed | the equity curve is not affine in the price |
 
-### What it measured (48 stocks, 154,447 bars, 2010 → 2026)
+### What it measured (`--phase all`, 48 stocks, 116,021 bars, 2015 → 2026)
 
 All of the above hold. The interesting part is *which* difference dominates:
 
 ```
-entry gap (close[0] → open[1]) : median +52.3 bps, worst +690.6 bps
-delivery charge on the one buy : median  11.92 bps
+entry gap (close[0] → open[1]) : median +10.3 bps, worst +336.9 bps
+delivery charge on the one buy : median  11.87 bps
 whole-share remainder          : under 2 bps
 ```
 
-**The one-bar-late fill is the whole story** — 4× the charges and 25× the
-rounding. A 100% target does not come out as 100%: it comes out as
+**The one-bar-late fill is of the same order as the charges, and both dwarf the
+rounding.** A 100% target does not come out as 100%: it comes out as
 `1 + the overnight gap`, because shares are sized at the decision close and
-bought at the next open. 39 of the 48 ended up **over** 100% invested, and the
-engine funded the difference by letting cash go negative — worst **−₹68,909 on
-₹10,00,000, i.e. −6.9%**, with no margin model and no borrow cost.
+bought at the next open. 32 of the 48 ended up **over** 100% invested, and the
+engine funded the difference by letting cash go negative — worst **−₹31,800 on
+₹10,00,000, i.e. −3.2%**, with no margin model and no borrow cost.
 
-ARCHITECTURE.md calls this "cash may dip slightly negative on a gap-up fill".
-−6.9% is not slight, and it is not a rounding artefact. (28 of the 48 share one
-entry date, 2010-01-04, so the 39/48 is a handful of gaps rather than a
-tendency; the mechanism is what matters, not the count.)
+ARCHITECTURE.md used to call this "cash may dip slightly negative on a gap-up
+fill". −3.2% of the account is not slight, and it is not a rounding artefact.
+(32 of the 48 share one entry date — the phase floor — so the 32/48 count is a
+handful of gaps rather than a tendency; the mechanism is what matters. On a 2010
+start the worst was −6.9%, so the figure is a property of the entry dates drawn,
+not a constant.)
 
 Read against the benchmark measured from the **decision close** — the number a
 reader instinctively compares to — a 100% buy-and-hold is off by a median of
-−55 bps and up to 697 bps over the holding period. That gap is real and
+−14.8 bps and up to 341 bps over the holding period. That gap is real and
 unavoidable with next-bar fills; it is not an error to chase.
 
 ---
@@ -102,14 +120,14 @@ with the sign flipped, plus:
 - **exposure is padded, not shaved, by under one share.** `int(w * equity // px)`
   floors toward minus infinity, so a −100% target *overshoots* where a +100%
   target *undershoots*. 42 of 48 shorts carried over 100% of equity. The largest
-  single overshoot was one PAGEIND share — ₹21,800, 2.2% of the account.
+  single rounding overshoot was one PAGEIND share — ₹21,800, 2.2% of the account.
 
 Long and short returns of the same stock therefore do **not** sum to zero: up to
 0.0097 of residual, all of it that exposure asymmetry.
 
 ### The part that is not a bug but would ruin a study
 
-**28 of 48 shorts end below zero equity** (worst −2,864%) and the engine keeps
+**22 of 48 shorts end below zero equity** (worst −2,631%) and the engine keeps
 running them. There is no margin call, no borrow fee and no forced close-out, so
 a short held through a multi-bagger accumulates losses a real account could
 never have sustained. Any long/short result from this engine is worthless unless
@@ -140,8 +158,8 @@ windows, so the trades' mean gross return **must** land on that population's
 mean. The population is computed straight off the panel with no engine involved:
 
 ```
-pool of 153,439 20-bar forward returns : mean +1.067%, sd 11.816%
-200 random entries × 20 seeds, gross   : mean +1.320%   (+1.35 se)
+pool of 115,013 20-bar forward returns : mean +1.069%, sd 12.131%
+200 random entries × 20 seeds, gross   : mean +1.138%   (+0.36 se)
 ```
 
 An off-by-one bar, a fill at the wrong price, or any peek at the future would
@@ -151,18 +169,22 @@ wider than the formula and the test slightly conservative.
 
 ### The null a strategy has to clear
 
-```
-per trade gross : +1.320%   (trial sd 0.977%)
-per trade net   : +1.096%   (charges take 0.224% a trade)
-across 20 trials: p10 +0.384%   median +1.152%   p90 +2.469%
-trials with a positive mean net trade: 18/20
-```
+200 entries × 20 seeds, 20-bar hold, measured in each phase separately, because
+the null belongs to its period:
 
-**Random 20-day longs in this universe made +1.1% net per trade, and 18 of 20
-trials were profitable.** Positive is not evidence. A strategy with a 20-day
+| phase | pool | gross/trade | **net/trade** | p10 | median | p90 | trials > 0 |
+|---|---|---|---|---|---|---|---|
+| `tune` 2015-2022 | 70,624 | +1.076% | **+0.851%** | −0.118% | +0.842% | +1.972% | 17/20 |
+| `holdout` 2023-2026 | 43,507 | +0.935% | **+0.712%** | −0.285% | +0.841% | +1.407% | 16/20 |
+| `all` 2015-2026 | 115,013 | +1.138% | **+0.918%** | +0.008% | +0.927% | +1.650% | 18/20 |
+
+Charges take a steady 0.22% a trade in every phase.
+
+**Random 20-day longs made +0.85% net per trade in the tuning period, and 17 of
+20 trials were profitable.** Positive is not evidence. A strategy with a 20-day
 average hold must beat this distribution, not zero — and the comparison has to
 match its hold length and exposure, which is what `--hold` and `--entries` are
-for.
+for, and its phase, which is what `--phase` is for.
 
 The natural next step is the same idea applied to a real strategy: keep its
 sizing, stop, target and time stop, and randomise only the entry timing. That
@@ -174,7 +196,9 @@ answer. Not built yet.
 ## What these checks do not cover
 
 - **Slippage** is 0 throughout: these measure the engine, not a fill model.
-- **Intraday** is untested here; all three run on day bars.
+- **Intraday** is untested here; all three run on day bars. Note that day bars
+  exist from 2008 while Kite intraday starts 2015-02-02, so an hourly strategy
+  has strictly less history than these checks could use.
 - The **two dead names** are absent (no price data), so survivorship bias is
   reduced, not removed.
 - `--source api` runs the same assertions through liveohlc, but the documented
