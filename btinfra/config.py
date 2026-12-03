@@ -29,6 +29,15 @@ DATABASES_ROOT: Path = Path(
 # The partitioned parquet OHLCV store (kitedataloader contract).
 DATA_ROOT: Path = Path(os.environ.get("DATA_ROOT", str(DATABASES_ROOT / "kite_ohlcv")))
 INDEX_CONSTITUENTS_DIR: Path = DATABASES_ROOT / "index_constituents"
+# The locked, bias-controlled backtest sample (see data/sample50.py). Every
+# backtest in this repo draws its universe from here, not from an index list.
+NSE_UNIVERSE_DIR: Path = DATABASES_ROOT / "nse_universe"
+SAMPLE50_CSV: Path = Path(
+    os.environ.get(
+        "BTINFRA_SAMPLE50",
+        str(NSE_UNIVERSE_DIR / "sample50" / "sample50_seed2010.csv"),
+    )
+)
 TRADING_DAYS_PATH: Path = DATABASES_ROOT / "trading_calendar" / "trading_days.parquet"
 
 # Where backtest artifacts (equity curves, trade logs, tearsheets) are written.
