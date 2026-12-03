@@ -83,3 +83,49 @@ class TopByFeature(Strategy):
             return None
         picks = row.nlargest(self.top_k)
         return {s: 1.0 / len(picks) for s in picks.index}
+
+
+# --------------------------------------------------------------------------
+# Synthetic bars and explicit fills (no data source needed)
+# --------------------------------------------------------------------------
+
+import pandas as pd  # noqa: E402
+
+from btinfra.engine import Panel  # noqa: E402
+from btinfra.execution import FillRequest  # noqa: E402
+
+
+def synthetic_panel(
+    bars: list[tuple[float, float, float, float]],
+    symbol: str = "X",
+    start: str = "2024-01-01 09:15",
+    freq: str = "h",
+) -> Panel:
+    """A one-symbol Panel from (open, high, low, close) tuples, one bar each."""
+    idx = pd.DatetimeIndex(pd.date_range(start, periods=len(bars), freq=freq),
+                           name="datetime")
+    o, h, lo, c = (pd.DataFrame({symbol: [b[k] for b in bars]}, index=idx)
+                   for k in range(4))
+    for name, frame in (("open", o), ("high", h), ("low", lo), ("close", c)):
+        bad = frame[symbol][(frame[symbol] > h[symbol]) | (frame[symbol] < lo[symbol])]
+        assert bad.empty, f"synthetic {name} outside high/low on {list(bad.index)}"
+    v = pd.DataFrame({symbol: [1_000] * len(bars)}, index=idx)
+    return Panel(symbols=[symbol], timeline=idx, opens=o, highs=h, lows=lo,
+                 closes=c, volumes=v)
+
+
+class ScriptedFills(Strategy):
+    """Hands the engine a fixed list of FillRequests per bar index — exercises
+    the explicit-fill hook (step 3c) without any strategy logic."""
+
+    def __init__(self, script: dict[int, list[FillRequest]]) -> None:
+        self.script = script
+        self._now: list[FillRequest] = []
+
+    def on_bar(self, ctx: BarContext) -> None:
+        self._now = list(self.script.get(ctx.i, []))
+        return None
+
+    def pop_fills(self) -> list[FillRequest] | None:
+        out, self._now = self._now, []
+        return out or None

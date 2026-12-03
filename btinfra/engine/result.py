@@ -40,6 +40,7 @@ class BacktestResult:
                 "cost": [x.cost for x in f],
                 "value": [x.value for x in f],
                 "realized_pnl": list(portfolio.fill_realized),
+                "tag": [x.tag for x in f],
             }
         )
         return cls(

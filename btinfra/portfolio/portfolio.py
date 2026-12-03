@@ -84,3 +84,10 @@ class Portfolio:
 
     def record(self, t: Any, equity: float) -> None:
         self._rows.append((t, equity, self.cash))
+
+    def restate(self, t: Any, equity: float) -> None:
+        """Replace the row just recorded for `t` — used when fills land on the
+        same bar after it was marked, so the bar's row reflects them."""
+        if not self._rows or self._rows[-1][0] != t:
+            raise RuntimeError(f"restate({t}) without a row recorded for that bar")
+        self._rows[-1] = (t, equity, self.cash)

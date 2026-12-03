@@ -1,5 +1,10 @@
-"""Order and Fill — the atoms that move between strategy intent and portfolio
-state. v1 is market-only; limit/stop order types are a later addition."""
+"""Order, FillRequest and Fill — the atoms that move between strategy intent and
+portfolio state.
+
+An `Order` is market-only and fills at the next bar's open. A `FillRequest` is
+the explicit alternative: a strategy that manages its own exit levels (resting
+stops and targets) names the price, and the engine fills it on the current bar
+(see `Strategy.pop_fills`)."""
 
 from __future__ import annotations
 
@@ -21,6 +26,27 @@ class Order:
 
 
 @dataclass(frozen=True)
+class FillRequest:
+    """An instruction to fill `quantity` shares of `symbol` at `price` on the
+    CURRENT bar, returned from `Strategy.pop_fills()`. Signed like `Order`.
+
+    The price must be one the bar actually traded, i.e. within its low–high
+    range; the engine raises otherwise. Slippage and costs still apply on top.
+    `tag` is free text carried through to the fill and the trade blotter (e.g.
+    a lot id), so a strategy can join its own trade log to the costs paid.
+    """
+
+    symbol: str
+    quantity: int
+    price: float
+    tag: str | None = None
+
+    @property
+    def side(self) -> str:
+        return "buy" if self.quantity > 0 else "sell"
+
+
+@dataclass(frozen=True)
 class Fill:
     """A realised trade: `quantity` shares of `symbol` filled at `price`,
     incurring `cost` (all transaction charges, in rupees) at time `t`."""
@@ -30,6 +56,7 @@ class Fill:
     quantity: int
     price: float
     cost: float
+    tag: str | None = None  # from the FillRequest, if any
 
     @property
     def side(self) -> str:

@@ -16,8 +16,9 @@ fraction of current equity. Semantics:
 `prepare()` is an optional hook to precompute indicators over the whole panel
 once (vectorized), so the per-bar loop stays fast while remaining honest.
 
-(An imperative order/stop-based `SignalStrategy` tier layers on top of the same
-engine later; target-weights covers allocation and cross-sectional rebalancing.)
+Target weights cover allocation and cross-sectional rebalancing. A strategy that
+manages its own trades (lots with their own stops and targets) instead hands the
+engine explicit fills from `pop_fills()`, and returns `None` from `on_bar`.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ from ..data.features import FeatureAPI
 
 if TYPE_CHECKING:
     from ..engine.panel import Panel
+    from ..engine.result import BacktestResult
+    from ..execution.orders import FillRequest
 
 
 @dataclass
@@ -108,3 +111,30 @@ class Strategy(ABC):
         missing from this dict falls back to the close.
         """
         return None
+
+    def pop_fills(self) -> list["FillRequest"] | None:
+        """Explicit fills for THIS bar, each at a price the strategy names.
+
+        The imperative counterpart to the target book: a strategy that keeps its
+        own trades (lots with their own stops and targets) can't express "sell
+        lot A at its stop, buy lot B at the close" as one weight per symbol. It
+        stashes `FillRequest`s during `on_bar` and returns-and-clears them here;
+        the engine calls this right after the close fills (step 3c).
+
+        Look-ahead safety: each price must lie within bar `i`'s low–high range
+        (the engine raises otherwise), and must be a level known at or before
+        bar `i` — a stop or target set at entry, the bar's own open on a gap, or
+        its close. Slippage and costs apply as for every other fill. Default: no
+        explicit fills.
+        """
+        return None
+
+    def finalize(self, result: "BacktestResult") -> dict[str, pd.DataFrame]:
+        """Strategy-specific outputs, built once the run is over.
+
+        The runner attaches what this returns to `RunResult.extras` and saves
+        each frame as `<key>.parquet` beside the run's other artifacts — e.g. a
+        lot-level trade log joined to the costs in `result.trades`. Default:
+        nothing.
+        """
+        return {}
