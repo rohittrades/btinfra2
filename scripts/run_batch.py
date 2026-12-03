@@ -1,0 +1,217 @@
+"""
+Run one config across several stocks, one independent backtest each, and report
+them side by side plus the trades of all of them pooled.
+
+    ./venv/bin/python scripts/run_batch.py configs/tp_zone_long_reliance_60m.json \\
+        --symbols RELIANCE HDFCBANK ICICIBANK INFY TCS
+
+Each stock gets the base config with its own `symbols`, `strategy_params.symbol`
+and signal file. The signal path is the base config's with its symbol swapped
+(`unified_RELIANCE_…` -> `unified_TCS_…`), or `--signals-template` with a
+`{symbol}` placeholder. `--set key=value` overrides a config field for every run,
+as in run_backtest.py.
+
+Each stock is a separate account (its own initial capital), so the per-stock
+equity numbers are not a portfolio. The pooled section weighs every trade
+equally, in R. Everything lands in results/<batch>_<timestamp>/: one folder per
+stock (the usual artifacts plus report.txt), and batch_report.txt,
+per_stock.csv, pooled_lots.parquet and batch_metrics.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import sys
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+import pandas as pd  # noqa: E402
+
+import btinfra as bt  # noqa: E402
+import strategies  # noqa: E402,F401  (registers the repo's strategies)
+from btinfra.config import RESULTS_ROOT  # noqa: E402
+from btinfra.metrics import trade_breakdown, trade_metrics  # noqa: E402
+from run_backtest import _num, _parse_set, _pct, _table, build_report  # noqa: E402
+
+MOVE_CATS = ["XS", "S", "M", "L", "XL"]
+
+
+def _signals_template(base: dict, override: str | None) -> str:
+    if override:
+        return override
+    sp = base.get("strategy_params", {})
+    path, sym = sp.get("signals"), sp.get("symbol") or (base.get("symbols") or [None])[0]
+    if not path or not sym or f"unified_{sym}_" not in Path(path).name:
+        raise SystemExit("can't derive the signal path per stock; pass --signals-template")
+    p = Path(path)
+    return str(p.with_name(p.name.replace(f"unified_{sym}_", "unified_{symbol}_", 1)))
+
+
+def _on_map(lots: pd.DataFrame, m: str) -> pd.DataFrame:
+    return lots[lots["maps_hit"].str.split("+").map(lambda ms: m in ms)]
+
+
+def _crosstab(lots: pd.DataFrame, col: str) -> pd.DataFrame:
+    """symbol × move size: 'avg R net (n)' per cell."""
+    g = lots.groupby(["symbol", col])["r_net"].agg(["mean", "size"])
+    cell = g.apply(lambda r: f"{r['mean']:+.2f} ({int(r['size'])})", axis=1)
+    tab = cell.unstack(col).reindex(columns=[c for c in MOVE_CATS if c in set(lots[col])])
+    return tab.fillna("")
+
+
+MIN_CELL = 5  # trades a stock needs in a bin to count towards its consistency
+
+
+def _consistency(lots: pd.DataFrame, col: str) -> pd.DataFrame:
+    """Per bin: how many stocks have enough trades in it, how many of those are
+    positive (avg R net > 0), and the median of their per-stock averages."""
+    g = lots.groupby([col, "symbol"])["r_net"].agg(["mean", "size"]).reset_index()
+    g = g[g["size"] >= MIN_CELL]
+    rows = []
+    for cat in [c for c in MOVE_CATS if c in set(g[col])]:
+        c = g[g[col] == cat]
+        rows.append({col: cat, "stocks": len(c), "positive": int((c["mean"] > 0).sum()),
+                     "share_positive": f"{(c['mean'] > 0).mean() * 100:.0f}%",
+                     "median_stock_avg_r": round(float(c["mean"].median()), 3)})
+    return pd.DataFrame(rows).set_index(col)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("config", type=Path)
+    p.add_argument("--symbols", nargs="+", required=True)
+    p.add_argument("--name", help="batch name (default: the strategy name)")
+    p.add_argument("--signals-template", help="signal file path with a {symbol} placeholder")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("--no-persist", action="store_true")
+    a = p.parse_args(argv)
+
+    base = _parse_set(a.set, json.loads(a.config.read_text()))
+    template = _signals_template(base, a.signals_template)
+    batch = a.name or base["strategy"]
+    out_dir = None
+    if not a.no_persist:
+        out_dir = RESULTS_ROOT / f"{batch}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    rows, all_lots, failed = [], [], {}
+    for sym in a.symbols:
+        cfg = copy.deepcopy(base)
+        cfg.update(name=sym, symbols=[sym], universe=None)
+        cfg["strategy_params"] = {**cfg.get("strategy_params", {}), "symbol": sym,
+                                  "signals": template.format(symbol=sym)}
+        cfg["persist"] = out_dir is not None
+        if out_dir is not None:
+            cfg["results_dir"] = str(out_dir)
+        print(f"--- {sym}", flush=True)
+        try:
+            res = bt.run(bt.RunConfig(**cfg))
+        except Exception as e:  # noqa: BLE001 — report and carry on with the rest
+            failed[sym] = f"{type(e).__name__}: {e}"
+            print(f"    FAILED {failed[sym]}")
+            traceback.print_exc(limit=1)
+            continue
+        report, extra = build_report(res)
+        if res.out_dir:
+            (res.out_dir / "report.txt").write_text(report + "\n")
+        lots = res.extras["lots"].assign(symbol=sym)
+        sig = res.extras["signals"]
+        tm = trade_metrics(lots)
+        m, bh = res.metrics, extra.get("buy_and_hold", {})
+        rows.append({
+            "symbol": sym, "signals": len(sig), "lots": tm["n_trades"],
+            "skipped": int(sig["skip_reason"].notna().sum()),
+            "win_rate": tm.get("win_rate"), "avg_r_gross": tm.get("avg_r_gross"),
+            "avg_r_net": tm.get("avg_r_net"), "total_r_net": tm.get("total_r_net"),
+            "profit_factor": tm.get("profit_factor"),
+            "total_return": m.total_return, "cagr": m.cagr, "max_dd": m.max_drawdown,
+            "exposure": m.avg_exposure, "cost_drag": m.cost_drag,
+            "bh_return": bh.get("total_return"), "bh_cagr": bh.get("cagr"),
+            "bh_max_dd": bh.get("max_drawdown"),
+        })
+        all_lots.append(lots)
+        print(f"    {tm['n_trades']} lots, avg {_num(tm.get('avg_r_net'), 3)}R net, "
+              f"return {_pct(m.total_return)}", flush=True)
+
+    if not rows:
+        print("no stock ran", failed)
+        return 1
+    per_stock = pd.DataFrame(rows).set_index("symbol")
+    pooled = pd.concat(all_lots, ignore_index=True)
+    ptm = trade_metrics(pooled)
+
+    view = per_stock.copy()
+    for c in ("win_rate", "total_return", "cagr", "max_dd", "exposure", "cost_drag",
+              "bh_return", "bh_cagr", "bh_max_dd"):
+        view[c] = view[c].map(_pct)
+    for c, nd in (("avg_r_gross", 3), ("avg_r_net", 3), ("total_r_net", 1), ("profit_factor", 2)):
+        view[c] = view[c].map(lambda v, nd=nd: _num(v, nd))
+
+    cfg_note = base.get("strategy_params", {})
+    out = [
+        f"=== batch {batch}: {len(rows)} stocks, {base['interval']}, "
+        f"{base['start']} -> {base['end']} ===",
+        f"zone_filters: {cfg_note.get('zone_filters') or 'none'}   rrr {cfg_note.get('rrr')}   "
+        f"risk {cfg_note.get('risk_per_trade')}   time stop {cfg_note.get('time_stop_bars')} bars",
+        "each stock is its own account; equity columns are per stock, not a portfolio",
+        "\n--- per stock ---", view.to_string(),
+        "\n--- all trades pooled (each trade weighs the same) ---",
+        f"trades        : {ptm['n_trades']}",
+        f"win rate      : {_pct(ptm['win_rate'])}",
+        f"avg R         : {_num(ptm['avg_r_net'], 3)} net   ({_num(ptm['avg_r_gross'], 3)} gross)",
+        f"avg win/loss  : {_num(ptm['avg_win_r'])}R / {_num(ptm['avg_loss_r'])}R",
+        f"profit factor : {_num(ptm['profit_factor'])}",
+        f"exit reasons  : {ptm['exit_reasons']}",
+    ]
+    breakdowns = {}
+    day_lots = _on_map(pooled, "day")
+    splits = [
+        ("day_atr_move_cat (pooled, lots that qualified on the day map)", day_lots,
+         "day_atr_move_cat"),
+        ("week_atr_move_cat (pooled, lots that qualified on the week map)",
+         _on_map(pooled, "week"), "week_atr_move_cat"),
+        ("maps_hit (pooled)", pooled, "maps_hit"),
+        ("tp_type (pooled)", pooled, "tp_type"),
+        ("year (pooled)", pooled, pooled["entry_ts"].dt.year.rename("year")),
+    ]
+    for title, frame, by in splits:
+        if frame.empty:
+            continue
+        tb = trade_breakdown(frame, by)
+        if isinstance(by, str) and by.endswith("atr_move_cat"):
+            tb = tb.reindex([c for c in [*MOVE_CATS, "-"] if c in tb.index])
+        breakdowns[title] = tb.reset_index().to_dict(orient="records")
+        out += [f"\n--- by {title} ---", _table(tb)]
+    if not day_lots.empty:
+        out += ["\n--- stock x day_atr_move_cat: avg R net (trades), day-map lots ---",
+                _crosstab(day_lots, "day_atr_move_cat").to_string()]
+        cons = _consistency(day_lots, "day_atr_move_cat")
+        breakdowns["day_atr_move_cat consistency"] = cons.reset_index().to_dict(orient="records")
+        out += [f"\n--- day_atr_move_cat across stocks (stocks with >= {MIN_CELL} trades "
+                f"in the bin) ---", cons.to_string()]
+    if failed:
+        out += ["\n--- failed ---", *(f"{s}: {e}" for s, e in failed.items())]
+    out.append(f"\nnote: {ptm['n_trades']} trades pooled; per-stock and per-cell counts are "
+               f"small, so read single cells loosely.")
+    report = "\n".join(out)
+    print("\n" + report)
+
+    if out_dir is not None:
+        (out_dir / "batch_report.txt").write_text(report + "\n")
+        per_stock.to_csv(out_dir / "per_stock.csv")
+        pooled.to_parquet(out_dir / "pooled_lots.parquet")
+        (out_dir / "batch_metrics.json").write_text(json.dumps(
+            {"symbols": a.symbols, "failed": failed, "pooled": ptm, "breakdowns": breakdowns,
+             "base_config": base}, indent=2, default=str))
+        print(f"\nbatch report: {out_dir / 'batch_report.txt'}")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
