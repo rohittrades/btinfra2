@@ -53,6 +53,8 @@ fail loudly.
 python3 -m venv venv
 ./venv/bin/pip install -e .
 ./venv/bin/python scripts/smoke/smoke_engine.py     # engine vs hand-computed numbers (reads parquet, no API)
+./venv/bin/python scripts/smoke/smoke_fills.py      # explicit-fill hook + same-bar re-mark (fully offline)
+./venv/bin/python scripts/smoke/smoke_tp_zone_long.py  # tp_zone_long on synthetic bars (+ its loader, if the files exist)
 ./venv/bin/python scripts/smoke/smoke_features.py   # feature seam (fully offline)
 ./venv/bin/python scripts/smoke/smoke_data.py       # parquet store integrity (+ API catalog)
 ./venv/bin/python scripts/smoke/smoke_api.py        # API source vs parquet (needs liveohlc up)
@@ -69,8 +71,30 @@ python3 -m venv venv
 
 ## Writing and running a strategy
 
-No strategies are registered out of the box. Subclass `Strategy`, register it
-by name, and run it from a `RunConfig`:
+Strategies live in the top-level [`strategies/`](strategies/) package, outside the
+engine. Importing it registers them; it isn't installed into the venv, so the
+scripts put the repo root on `sys.path` first. One ships today:
+[`tp_zone_long`](strategies/tp_zone_long/README.md), long RELIANCE hourly turning
+points (from the turningpoint repo) at their daily/weekly demand zone. Run any
+registered strategy from a JSON `RunConfig`:
+
+```bash
+./venv/bin/python scripts/run_backtest.py configs/tp_zone_long_reliance_60m.json
+```
+
+That prints the equity metrics, buy-and-hold of the symbol over the same bars
+and, for a strategy that keeps a trade log, trade stats in R, and saves it all
+under `results/`. `--set key=value` overrides a field for one run.
+`scripts/run_batch.py CONFIG --symbols A B C` runs the same config once per stock
+and adds a per-stock table and the trades of all stocks pooled.
+`scripts/compare_batches.py BASE VARIANT --split DATE` compares two batches (say,
+without and with a filter) before and after a date, including the R of the
+trades the variant removed. `scripts/batch_equity.py BATCH` adds a batch's
+per-stock accounts into one equity curve, with its metrics and an equal-weight
+buy-and-hold of the same stocks.
+
+To write one: subclass `Strategy`, register it by name, and run it from a
+`RunConfig`:
 
 ```python
 import btinfra as bt
@@ -105,6 +129,12 @@ bt.run(bt.RunConfig(name="n50_ew_demo", strategy="my_strategy", symbols=["NIFTY5
                     interval="day", start="2020-01-01", end="2024-12-31"))
 ```
 
+A strategy that manages its own trades (lots with their own stops and targets)
+returns `None` from `on_bar` and hands the engine explicit fills instead
+(`pop_fills` → `FillRequest(symbol, quantity, price, tag)`, filled on the
+current bar at a price inside its range), and may return extra frames, such as
+a trade log, from `finalize`, which the runner saves beside the run.
+
 The return-value rules, the `BarContext` accessors, and same-bar close fills
 (`pop_close_fills` / `pop_close_fill_prices`, for stops) are covered in
 [ARCHITECTURE.md §7](ARCHITECTURE.md#7-writing-a-new-strategy) and
@@ -130,11 +160,22 @@ btinfra/
   execution/           orders, Indian-equity costs, slippage
   portfolio/           positions, cash, equity curve
   strategy/            Strategy + BarContext + registry (no strategies)
-  metrics/             equity-curve stats + optional tearsheet
+  metrics/             equity-curve stats, trade-log stats in R, optional tearsheet
   runner/              RunConfig + run() + param sweep
+strategies/            the strategies (imported by scripts, not installed)
+  tp_zone_long/        turningpoint swing lows at daily/weekly DZs (README = spec)
+configs/               JSON RunConfigs, one per backtest
+scripts/
+  run_backtest.py      run a config, print and save the report
+  run_batch.py         run a config across several stocks: per-stock table + pooled splits
+  compare_batches.py   baseline vs variant batch, split by date and stock group
+  batch_equity.py      a batch's per-stock accounts as one equity curve + metrics
+  build_turning_points.sh  build turningpoint's signal files for tp_zone_long, per stock
 scripts/smoke/
-  _fixtures.py         throwaway strategies the smoke tests run (not registered)
+  _fixtures.py         throwaway strategies + synthetic bars for the smoke tests
   smoke_engine.py      engine vs hand-computed numbers
+  smoke_fills.py       explicit fills at named prices; same-bar re-mark
+  smoke_tp_zone_long.py  each exit path, sizing/cap, P&L reconciliation, look-ahead cut
   smoke_features.py    feature seam, in-process fake API
   smoke_data.py        parquet OHLCV integrity (+ API catalog)
   smoke_api.py         API source vs parquet; index + equal-weight index

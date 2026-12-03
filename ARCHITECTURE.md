@@ -100,6 +100,20 @@ Walking it:
 Because fills happen at the **top** of the next bar (before that bar's strategy
 call), a decision made on bar `i`'s close cannot execute before bar `i+1`'s open.
 
+**Same-bar fills** are the two deliberate exceptions, both between DECIDE and DIFF:
+
+- **3b · close fills.** `pop_close_fills()` returns weights to fill at bar `i`'s
+  close, or at a level named by `pop_close_fill_prices()`. This is for a
+  close-based exit.
+- **3c · explicit fills.** `pop_fills()` returns `FillRequest(symbol, quantity,
+  price, tag)`s, each filled at its own price, which must lie within bar `i`'s
+  low–high range or the engine raises. This is for a strategy that keeps its own
+  lots, each with a resting stop and target (see `strategies/tp_zone_long`).
+
+Both go through the same slippage, cost and accounting path. When either filled
+anything, bar `i`'s equity/cash row is **re-marked** at the same close, so the
+curve shows the bar's own fills rather than catching up a bar later.
+
 ---
 
 ## 4. Why it can't look ahead
@@ -169,7 +183,7 @@ Read in dependency order (each layer only knows about the ones above it):
 | | `data/calendar.py` | NSE trading-day calendar (API `/tradable-days`) | `trading_days`, `is_trading_day` |
 | | `data/universe.py` | index → constituents (API `/constituents`) | `constituents` |
 | | `data/features.py` | external as-of feature API (`ctx.feature` reads it per bar) | `FeatureAPI` |
-| **execution** | `execution/orders.py` | trade intent & realised trade | `Order`, `Fill` |
+| **execution** | `execution/orders.py` | trade intent, explicit same-bar fill, realised trade | `Order`, `FillRequest`, `Fill` |
 | | `execution/costs.py` | Zerodha Indian-equity charges | `IndianEquityCostModel`, `ZeroCostModel` |
 | | `execution/slippage.py` | adverse fill adjustment | `BpsSlippage` |
 | **portfolio** | `portfolio/portfolio.py` | cash, positions, equity curve, realised P&L | `Portfolio`, `Position` |
@@ -180,6 +194,7 @@ Read in dependency order (each layer only knows about the ones above it):
 | | `strategy/registry.py` | name → class (for config-driven runs) | `register`, `build` |
 | **metrics** | `metrics/metrics.py` | scores the **equity curve** (Sharpe, drawdown, CAGR) | `compute_metrics`, `PerformanceMetrics` |
 | | `metrics/report.py` | optional quantstats tearsheet | `html_tearsheet` |
+| | `metrics/trades.py` | scores a strategy's own trade log, in R | `trade_metrics`, `trade_breakdown` |
 | **runner** | `runner/config.py` | the serializable run description | `RunConfig` |
 | | `runner/runner.py` | wire the pipeline + persist | `run`, `RunResult` |
 | | `runner/sweep.py` | grid over `strategy_params` | `sweep` |
@@ -223,9 +238,12 @@ Then run it: `bt.run(bt.RunConfig(name="x", strategy="my_strategy",
 strategy_params={"lookback": 40}, universe="nifty50", ...))`.
 
 > **Two tiers.** The above is the *declarative* target-weight tier (great for
-> allocation and cross-sectional rebalancing). An *imperative* order/stop-based
-> `SignalStrategy` tier (explicit entries/exits/trailing stops) layers onto the
-> same engine and is the natural next addition for intraday systems.
+> allocation and cross-sectional rebalancing). The *imperative* tier is the
+> same class, used the other way: `on_bar` returns `None` and the strategy hands
+> the engine explicit fills from `pop_fills()` (entries, stops, targets, each at
+> its own price, tagged with a lot id), then returns its own trade log from
+> `finalize(result)`. `strategies/tp_zone_long` is the worked example, and
+> `btinfra.metrics.trade_metrics` scores such a log in R.
 
 > **External features.** If a strategy needs a non-price input, read it per bar
 > with `ctx.feature(name)` — a Series over this bar's tradable names, fetched from
@@ -305,8 +323,12 @@ config.json     the exact RunConfig (re-run from this alone)
 metrics.json    all headline stats
 equity.parquet  the equity curve (T rows)
 cash.parquet    the cash curve
-trades.parquet  every fill: t, symbol, qty, side, price, cost, value, realized_pnl
+trades.parquet  every fill: t, symbol, qty, side, price, cost, value, realized_pnl, tag
+<key>.parquet   each frame the strategy's finalize() returned (e.g. lots, signals)
 ```
+
+`scripts/run_backtest.py CONFIG` runs a JSON config and adds `report.txt` and
+`trade_metrics.json` beside these.
 
 `sweep(base, {"lookback": [...], "top_k": [...]})` reuses `run()` per grid point
 and returns a tidy DataFrame of params × headline metrics — each point is a
@@ -322,20 +344,23 @@ Deliberate v1 simplifications (documented, not bugs):
   run needs the server up. Per-symbol HTTP round-trips also make big
   cross-sectional/intraday pulls slower than direct file reads (mitigated by the
   response cache).
-- **No strategies ship with the repo** — `strategy/` is the base class and
-  registry only. The accounting supports shorts, but the smoke tests only
-  exercise long books.
+- **Strategies live outside the engine** — `btinfra/strategy/` is the base class
+  and registry only; the repo's strategies are in the top-level `strategies/`
+  package (one so far, `tp_zone_long`). The accounting supports shorts, but the
+  smoke tests only exercise long books.
 - **No margin/borrow** — cash can dip slightly negative on a gap-up fill.
 - **Point-in-time universe not modelled** — constituent lists are a current
   snapshot, so long backtests carry survivorship bias.
-- **Round-trip stats are per-closing-fill**, not FIFO trade pairing.
+- **Round-trip stats are per-closing-fill**, not FIFO trade pairing. A strategy
+  that keeps its own trade log (via `finalize`) gets exact per-trade stats from
+  `trade_metrics` instead.
 
 **Wishlist for the liveohlc API itself** (batch multi-symbol fetch, server-side
 day-stamp normalization, a coverage endpoint, a compact bulk transport,
 point-in-time constituents, range chunking) is tracked in
 [README.md](README.md#liveohlc-api--desired-upgrades-for-btinfra).
 
-Roadmap: imperative `SignalStrategy` tier (stops/scale-ins) · Kite live wiring
-(the `KiteSource` stub + a token) · point-in-time constituents · richer position
-sizing · optional intra-bar stop fills.
+Roadmap: Kite live wiring (the `KiteSource` stub + a token) · point-in-time
+constituents · richer position sizing. (Intra-bar stop fills and lot-level
+trades now exist, through explicit fills.)
 ```

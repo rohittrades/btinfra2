@@ -294,6 +294,7 @@ the most important decision in the codebase. ([engine/engine.py](btinfra/engine/
 | 2 | **MARK** | Value holdings at bar `i`'s **close**; record equity |
 | 3 | **DECIDE** | Strategy sees data **≤ i**, returns a target book |
 | 3b | **CLOSE-FILL** | Anything the strategy asks to fill *now*, at bar `i`'s **close** |
+| 3c | **EXPLICIT FILL** | Fills the strategy names itself (`pop_fills`), each at its own price within bar `i`'s range; then bar `i` is re-marked |
 | 4 | **QUEUE** | Diff target vs holdings → orders held as `pending` for bar `i+1` |
 
 ```python
