@@ -348,7 +348,12 @@ Deliberate v1 simplifications (documented, not bugs):
   and registry only; the repo's strategies are in the top-level `strategies/`
   package (one so far, `tp_zone_long`). The accounting supports shorts, but the
   smoke tests only exercise long books.
-- **No margin/borrow** — cash can dip slightly negative on a gap-up fill.
+- **No margin/borrow** — cash goes negative to fund a gap-up fill, by more than
+  the word "slightly" suggests: measured at **−6.9% of capital** on a 100%
+  buy-and-hold, because shares are sized at the decision close and bought at
+  the next open, so the target weight arrives multiplied by the overnight gap.
+  A short has no margin call either: 28 of 48 sample50 shorts run below zero
+  equity and keep going. See [SANITY_CHECKS.md](SANITY_CHECKS.md).
 - **Point-in-time universe not modelled** — constituent lists are a current
   snapshot, so long backtests carry survivorship bias.
 - **Round-trip stats are per-closing-fill**, not FIFO trade pairing. A strategy

@@ -14,6 +14,9 @@ it did there. Each repo has its own `venv/`, so the two never collide.
 >   time, with runnable examples.
 > - [ARCHITECTURE.md](ARCHITECTURE.md): the reference map, covering data flow,
 >   the per-bar loop, and how to add a strategy or a data source.
+> - [SANITY_CHECKS.md](SANITY_CHECKS.md): what the engine was measured against —
+>   buy-and-hold vs the benchmark, its short mirror, and the random-entry null a
+>   strategy has to beat.
 
 ## What was carried over, and what was left behind
 
@@ -154,6 +157,7 @@ btinfra/
     factory.py         make_source("api" | "local" | "kite")
     calendar.py        NSE trading-day calendar (via API /tradable-days)
     universe.py        index constituents (via API /constituents)
+    sample50.py        THE backtest universe: the locked, bias-controlled 50
     features.py        FeatureAPI: external as-of feature reads (ctx.feature)
     http.py            get_json: shared retrying GET for both services
   engine/              Panel + event-driven loop + result
@@ -166,6 +170,7 @@ strategies/            the strategies (imported by scripts, not installed)
   tp_zone_long/        turningpoint swing lows at daily/weekly DZs (README = spec)
 configs/               JSON RunConfigs, one per backtest
 scripts/
+  sanity_checks.py     engine vs the market on sample50 (see SANITY_CHECKS.md)
   run_backtest.py      run a config, print and save the report
   run_batch.py         run a config across several stocks: per-stock table + pooled splits
   compare_batches.py   baseline vs variant batch, split by date and stock group
@@ -221,8 +226,11 @@ Point it at a service with `RunConfig(..., feature_base_url="http://127.0.0.1:87
 - A few symbols (e.g. COALINDIA, ONGC) carry stray intraday timestamps on some
   *day* bars; `ApiSource` and `LocalParquetSource` normalize day bars to
   midnight.
-- Long/short is supported in the accounting, but cash may dip slightly negative
-  on a gap-up fill (no margin/borrow modelling).
+- Long/short is supported in the accounting, but there is no margin/borrow
+  modelling: a 100% target is sized at the decision close and filled at the next
+  open, so it arrives as `1 + the overnight gap` and cash funds the rest
+  (measured: −6.9% of capital at worst). Shorts are never closed out.
+  [SANITY_CHECKS.md](SANITY_CHECKS.md) quantifies both.
 - `KiteSource` is stubbed and needs wiring to the keychain token before use.
 
 ## liveohlc API: desired upgrades
