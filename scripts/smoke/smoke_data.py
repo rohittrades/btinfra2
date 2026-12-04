@@ -7,19 +7,23 @@ Run:  ./venv/bin/python scripts/smoke/smoke_data.py
 
 Validates:
   - LocalParquetSource reads day + intraday bars in the canonical shape,
-  - every nifty50 constituent actually has day data on disk.
+  - every stock the cohort universe can trade has day AND 60minute data on disk.
 
-The calendar and universe helpers are API-backed, not parquet-backed, so they
-are covered by `smoke_api.py` (section 5) rather than duplicated here. This
-script uses `universe.constituents` only to get a symbol list to check the store
-against. Nothing here mutates any file.
+Coverage is checked against `cohorts`, not `universe.constituents("nifty50")`:
+the latter returns *current* membership, which is the wrong question for a
+point-in-time backtest — a 2015 cohort name that has since left the index still
+needs its bars. Nothing here mutates any file.
+
+The store holds `day` + `60minute` only; `5minute` was dropped in the 2026-12-04
+rebuild because the study needs hourly and daily. It is reported as absent
+rather than asserted, so this check comes back on its own if it is refetched.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from btinfra.data import LocalParquetSource, universe
+from btinfra.data import DataNotFound, LocalParquetSource, cohorts
 
 
 def section(title: str) -> None:
@@ -40,19 +44,25 @@ def main() -> None:
     start, end = datetime(2024, 1, 1), datetime(2024, 12, 31, 23, 59)
 
     section("LocalParquetSource — RELIANCE 2024")
-    check_frame("day", src.get("RELIANCE", "day", datetime(2016, 1, 1), end))
-    check_frame("5minute", src.get("RELIANCE", "5minute", start, end))
+    check_frame("day", src.get("RELIANCE", "day", datetime(2000, 1, 1), end))
     check_frame("60minute", src.get("RELIANCE", "60minute", start, end))
+    try:
+        check_frame("5minute", src.get("RELIANCE", "5minute", start, end))
+    except DataNotFound:
+        print("  5minute                      absent (dropped in the 2026-12-04 "
+              "rebuild; expected)")
     print(f"  has(RELIANCE, day)      = {src.has('RELIANCE', 'day')}")
     print(f"  has(NOSUCHSYM, day)     = {src.has('NOSUCHSYM', 'day')}")
 
-    section("Store coverage: which nifty50 names have day data on disk?")
-    n50 = universe.constituents("nifty50")  # symbol list only; catalog is smoke_api's job
-    have = [s for s in n50 if src.has(s, "day")]
-    missing = [s for s in n50 if s not in have]
-    print(f"  with day data            = {len(have)}/{len(n50)}")
-    if missing:
-        print(f"  MISSING                  = {missing}")
+    section("Store coverage: every tradable cohort stock, day + 60minute")
+    tradable, excluded = cohorts.backtestable()
+    syms = [str(m.tradingsymbol) for m in tradable]
+    for interval in ("day", "60minute"):
+        missing = [s for s in syms if not src.has(s, interval)]
+        print(f"  with {interval:9} data        = {len(syms) - len(missing)}/{len(syms)}")
+        assert not missing, f"{interval} missing for {missing}"
+    print(f"  known exclusions         = {len(excluded)} "
+          f"({', '.join(m.symbol for m, _ in excluded)}) — no price data, by design")
 
     print("\nSMOKE OK ✅")
 

@@ -29,9 +29,19 @@ DATABASES_ROOT: Path = Path(
 # The partitioned parquet OHLCV store (kitedataloader contract).
 DATA_ROOT: Path = Path(os.environ.get("DATA_ROOT", str(DATABASES_ROOT / "kite_ohlcv")))
 INDEX_CONSTITUENTS_DIR: Path = DATABASES_ROOT / "index_constituents"
-# The locked, bias-controlled backtest sample (see data/sample50.py). Every
-# backtest in this repo draws its universe from here, not from an index list.
 NSE_UNIVERSE_DIR: Path = DATABASES_ROOT / "nse_universe"
+# The point-in-time Nifty 50 universe every backtest draws from: the stocks
+# actually in the index at the time, re-selected once a year around the March
+# reconstitution (see data/cohorts.py, nse_universe/METHODOLOGY.md §12).
+COHORTS_CSV: Path = Path(
+    os.environ.get(
+        "BTINFRA_COHORTS",
+        str(NSE_UNIVERSE_DIR / "lists" / "nifty50_cohorts.csv"),
+    )
+)
+# Superseded by COHORTS_CSV on 2026-12-04 — a sample fixed in 2010 controls
+# survivorship bias but drifts out of large-cap. Kept so the existing runs in
+# results/ stay reproducible (see data/sample50.py); do not point new work here.
 SAMPLE50_CSV: Path = Path(
     os.environ.get(
         "BTINFRA_SAMPLE50",
@@ -44,9 +54,10 @@ TRADING_DAYS_PATH: Path = DATABASES_ROOT / "trading_calendar" / "trading_days.pa
 # The backtest timeline, and the holdout
 # --------------------------------------------------------------------------
 # Kite intraday history starts 2015-02-02 (checked 2026-12-03: the first
-# 60minute and 5minute bar of every sample50 stock). Day bars reach back to
-# 2008, but intraday is the binding constraint, so the whole repo works on
-# 2015 onwards and nothing claims a longer record.
+# 60minute and 5minute bar of every stock in the store). Day bars reach back to
+# each stock's listing, 2000 at the earliest, but intraday is the binding
+# constraint, so the whole repo works on 2015 onwards and nothing claims a
+# longer record.
 #
 # THE LAST THREE YEARS ARE A HOLDOUT. Tune on `tune`, and leave `holdout`
 # untouched until a strategy is finished: every look at it spends it.

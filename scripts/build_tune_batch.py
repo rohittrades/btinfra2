@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""Build turningpoint's signal files for every sample50 stock the tune phase
-can trade, each from its own `eligible_from`.
+"""Build turningpoint's signal files for every Nifty 50 cohort stock the tune
+phase can trade, each from its own `eligible_from`.
 
 `scripts/build_turning_points.sh` takes one `FROM` for every stock it is given.
-The sample's late entrants each need their own, so this drives that script once
+The cohorts' late entrants each need their own, so this drives that script once
 a stock. It is resumable: a stock whose unified file is already on disk is
 skipped unless `--force`, so an interrupted batch can simply be re-run.
 
@@ -27,7 +27,7 @@ from pathlib import Path
 import pandas as pd
 
 from btinfra.config import REPO_ROOT, phase_window
-from btinfra.data import ApiSource, LocalParquetSource, sample50
+from btinfra.data import ApiSource, LocalParquetSource, cohorts
 
 #: First intraday bar in the Kite store; no stock can start before it.
 FIRST_BAR = pd.Timestamp("2015-02-02")
@@ -99,7 +99,7 @@ def plan(interval: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """
     lo, hi = phase_window("tune")
     lo_ts, hi_ts = pd.Timestamp(lo), pd.Timestamp(hi)
-    usable, excluded = sample50.backtestable(as_of=hi, since=lo)
+    usable, excluded = cohorts.backtestable(as_of=hi, since=lo)
     left_out = [(m.symbol, why) for m, why in excluded]
     api, src = ApiSource(), LocalParquetSource()
 

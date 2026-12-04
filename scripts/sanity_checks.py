@@ -1,5 +1,5 @@
 """
-Engine sanity checks on the locked sample50 universe.
+Engine sanity checks on the point-in-time Nifty 50 cohort universe.
 
     ./venv/bin/python scripts/sanity_checks.py                  # all three
     ./venv/bin/python scripts/sanity_checks.py --checks 1,2
@@ -64,7 +64,7 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "smoke"))
 
 from btinfra.config import PHASES, phase_window  # noqa: E402
-from btinfra.data import DataNotFound, make_source, sample50  # noqa: E402
+from btinfra.data import DataNotFound, cohorts, make_source  # noqa: E402
 from btinfra.engine import BacktestEngine, Panel  # noqa: E402
 from btinfra.execution import (  # noqa: E402
     BpsSlippage, FillRequest, IndianEquityCostModel, ZeroCostModel,
@@ -615,12 +615,13 @@ def main() -> None:
               "  so they spend none of it. A strategy result must not do the same.")
 
     src = make_source(args.source)
-    usable, excluded = sample50.backtestable(as_of=end, since=start)
-    print(f"sample50: {len(usable)} stocks backtestable, {len(excluded)} excluded")
+    usable, excluded = cohorts.backtestable(as_of=end, since=start)
+    print(f"nifty50 cohorts: {len(usable)} stocks backtestable, "
+          f"{len(excluded)} excluded")
     for m, why in excluded:
         print(f"  - {m.symbol:<12} {why}  [{m.status}]")
     if excluded:
-        print("  ^ these are the sample's bias control. Every result below is "
+        print("  ^ these are the universe's bias control. Every result below is "
               "missing them, so it is that much kinder than reality.")
 
     longs = shorts = None
