@@ -5,11 +5,20 @@ them side by side plus the trades of all of them pooled.
     ./venv/bin/python scripts/run_batch.py configs/tp_zone_long_reliance_60m.json \\
         --symbols RELIANCE HDFCBANK ICICIBANK INFY TCS
 
-Each stock gets the base config with its own `symbols`, `strategy_params.symbol`
-and signal file. The signal path is the base config's with its symbol swapped
-(`unified_RELIANCE_…` -> `unified_TCS_…`), or `--signals-template` with a
-`{symbol}` placeholder. `--set key=value` overrides a config field for every run,
-as in run_backtest.py.
+Each stock gets the base config with its own `symbols`, `strategy_params.symbol`,
+signal file and run window.
+
+**The signal file is found by glob**, `unified_<symbol>_<interval>_*.parquet` in
+the base config's signal directory, and a symbol matching zero or several files
+is an error that names them. Signal files do not share one date range: a stock
+listed inside the window starts at its own date, so swapping the symbol into one
+path (the old behaviour) cannot address them. `--signals-template` with a
+`{symbol}` placeholder still overrides, for picking a range deliberately.
+
+**Each stock's window is clamped to what its signal file covers**, so a run asked
+for 2015-2022 gives a late lister only the years it has rather than failing. The
+per-stock table reports each window; stocks with different windows saw different
+markets, so read the equity columns across rows with that in mind.
 
 Each stock is a separate account (its own initial capital), so the per-stock
 equity numbers are not a portfolio. The pooled section weighs every trade
@@ -42,15 +51,53 @@ from run_backtest import _num, _parse_set, _pct, _table, build_report  # noqa: E
 MOVE_CATS = ["XS", "S", "M", "L", "XL"]
 
 
-def _signals_template(base: dict, override: str | None) -> str:
+def _signals_for(base: dict, override: str | None, symbol: str) -> Path:
+    """The one signal file for `symbol`, or an error that says what it found.
+
+    Globbing rather than swapping the symbol into a fixed path, because the files
+    no longer share a date range. Several matches is a refusal, not a choice:
+    silently picking among ranges is how a result nobody can reproduce gets made.
+    """
     if override:
-        return override
-    sp = base.get("strategy_params", {})
-    path, sym = sp.get("signals"), sp.get("symbol") or (base.get("symbols") or [None])[0]
-    if not path or not sym or f"unified_{sym}_" not in Path(path).name:
-        raise SystemExit("can't derive the signal path per stock; pass --signals-template")
-    p = Path(path)
-    return str(p.with_name(p.name.replace(f"unified_{sym}_", "unified_{symbol}_", 1)))
+        cand = Path(override.format(symbol=symbol))
+        hits = sorted(cand.parent.glob(cand.name)) if "*" in cand.name else (
+            [cand] if cand.exists() else [])
+    else:
+        sp = base.get("signals_dir") or base.get("strategy_params", {}).get("signals")
+        if not sp:
+            raise SystemExit("no signal path in the config; pass --signals-template")
+        folder = Path(sp)
+        folder = folder if folder.is_dir() else folder.parent
+        interval = base.get("interval", "60minute")
+        hits = sorted(folder.glob(f"unified_{symbol}_{interval}_*.parquet"))
+
+    if not hits:
+        where = override or f"{folder}/unified_{symbol}_{interval}_*.parquet"
+        raise SystemExit(f"{symbol}: no signal file at {where}")
+    if len(hits) > 1:
+        names = "\n  ".join(h.name for h in hits)
+        raise SystemExit(
+            f"{symbol}: {len(hits)} signal files match, so which range to use is "
+            f"ambiguous — archive the ones you do not want, or pass "
+            f"--signals-template:\n  {names}")
+    return hits[0]
+
+
+def _window(path: Path, start, end) -> tuple[str, str]:
+    """The run window for this stock: the asked-for one, clipped to the file.
+
+    `signals.load_signals` refuses a file that does not cover the run's range, so
+    a batch over one wide range would fail on every stock that lists late. The
+    file's own `from_date`/`to_date` attrs are what that check reads.
+    """
+    attrs = pd.read_parquet(path, columns=["side"]).attrs
+    f_from, f_to = pd.Timestamp(attrs["from_date"]), pd.Timestamp(attrs["to_date"])
+    lo = max(pd.Timestamp(start), f_from)
+    hi = min(pd.Timestamp(end), f_to)
+    if lo >= hi:
+        raise SystemExit(f"{path.name} covers {f_from.date()}..{f_to.date()}, which "
+                         f"does not overlap the run's {start}..{end}")
+    return str(lo), str(hi)
 
 
 def _on_map(lots: pd.DataFrame, m: str) -> pd.DataFrame:
@@ -93,23 +140,33 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
 
     base = _parse_set(a.set, json.loads(a.config.read_text()))
-    template = _signals_template(base, a.signals_template)
     batch = a.name or base["strategy"]
     out_dir = None
     if not a.no_persist:
         out_dir = RESULTS_ROOT / f"{batch}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Resolve every stock's file and window before running any of them: an
+    # ambiguous or missing file should stop the batch now, not an hour in.
+    plan: dict[str, tuple[Path, str, str]] = {}
+    for sym in a.symbols:
+        sig = _signals_for(base, a.signals_template, sym)
+        lo, hi = _window(sig, base["start"], base["end"])
+        plan[sym] = (sig, lo, hi)
+    spans = {(lo, hi) for _, lo, hi in plan.values()}
+    print(f"{len(plan)} stocks, {len(spans)} distinct window(s)")
+
     rows, all_lots, failed = [], [], {}
     for sym in a.symbols:
+        sig, lo, hi = plan[sym]
         cfg = copy.deepcopy(base)
-        cfg.update(name=sym, symbols=[sym], universe=None)
+        cfg.update(name=sym, symbols=[sym], universe=None, start=lo, end=hi)
         cfg["strategy_params"] = {**cfg.get("strategy_params", {}), "symbol": sym,
-                                  "signals": template.format(symbol=sym)}
+                                  "signals": str(sig)}
         cfg["persist"] = out_dir is not None
         if out_dir is not None:
             cfg["results_dir"] = str(out_dir)
-        print(f"--- {sym}", flush=True)
+        print(f"--- {sym}  {lo[:10]} -> {hi[:10]}  {sig.name}", flush=True)
         try:
             res = bt.run(bt.RunConfig(**cfg))
         except Exception as e:  # noqa: BLE001 — report and carry on with the rest
@@ -121,12 +178,13 @@ def main(argv: list[str] | None = None) -> int:
         if res.out_dir:
             (res.out_dir / "report.txt").write_text(report + "\n")
         lots = res.extras["lots"].assign(symbol=sym)
-        sig = res.extras["signals"]
         tm = trade_metrics(lots)
         m, bh = res.metrics, extra.get("buy_and_hold", {})
         rows.append({
-            "symbol": sym, "signals": len(sig), "lots": tm["n_trades"],
-            "skipped": int(sig["skip_reason"].notna().sum()),
+            "symbol": sym, "from": lo[:10], "to": hi[:10],
+            "years": round((pd.Timestamp(hi) - pd.Timestamp(lo)).days / 365.25, 2),
+            "signals": len(res.extras["signals"]), "lots": tm["n_trades"],
+            "skipped": int(res.extras["signals"]["skip_reason"].notna().sum()),
             "win_rate": tm.get("win_rate"), "avg_r_gross": tm.get("avg_r_gross"),
             "avg_r_net": tm.get("avg_r_net"), "total_r_net": tm.get("total_r_net"),
             "profit_factor": tm.get("profit_factor"),
@@ -154,12 +212,16 @@ def main(argv: list[str] | None = None) -> int:
         view[c] = view[c].map(lambda v, nd=nd: _num(v, nd))
 
     cfg_note = base.get("strategy_params", {})
+    windows = (f"{base['start']} -> {base['end']}" if len(spans) == 1 else
+               f"{per_stock['from'].min()} -> {per_stock['to'].max()}, "
+               f"{len(spans)} distinct per-stock windows")
     out = [
-        f"=== batch {batch}: {len(rows)} stocks, {base['interval']}, "
-        f"{base['start']} -> {base['end']} ===",
+        f"=== batch {batch}: {len(rows)} stocks, {base['interval']}, {windows} ===",
         f"zone_filters: {cfg_note.get('zone_filters') or 'none'}   rrr {cfg_note.get('rrr')}   "
         f"risk {cfg_note.get('risk_per_trade')}   time stop {cfg_note.get('time_stop_bars')} bars",
         "each stock is its own account; equity columns are per stock, not a portfolio",
+        *(["stocks cover different windows (see from/to): equity columns are not "
+           "comparable across rows"] if len(spans) > 1 else []),
         "\n--- per stock ---", view.to_string(),
         "\n--- all trades pooled (each trade weighs the same) ---",
         f"trades        : {ptm['n_trades']}",

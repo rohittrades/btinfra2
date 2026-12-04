@@ -17,7 +17,8 @@ Registered as `tp_zone_long`. Config: [`configs/tp_zone_long_reliance_60m.json`]
 |---|---|
 | symbol | RELIANCE (one symbol per run; `symbol` param) |
 | bars | `60minute`, liveohlc via `ApiSource` |
-| period | 2019-03-12 → 2026-05-29 15:30, the range the signal files cover |
+| period | 2015-02-02 → 2022-12-31 15:30 — the **tune** phase, the range the
+  signal files cover. The last three years are a holdout (`btinfra/config.py`) |
 | product | delivery (lots are held across sessions) |
 
 ## Data inputs
@@ -27,7 +28,7 @@ They live in the shared store, `databases/turning_points/`:
 
 | file | what this strategy reads from it |
 |---|---|
-| `unified_RELIANCE_60minute_<from>_<to>.parquet` | each turning point: `side`, `tp_type`, `extreme_ts`, `decision_ts`, `price`, `decision_close`, `atr`, `move`, `day_atr_28`, and the rank-1 own-side zone's `atr_move_cat` (plus any field a zone filter names) |
+| `unified_RELIANCE_60minute_2015-02-02_2022-12-31.parquet` | each turning point: `side`, `tp_type`, `extreme_ts`, `decision_ts`, `price`, `decision_close`, `atr`, `move`, `day_atr_28`, and the rank-1 own-side zone's `atr_move_cat` (plus any field a zone filter names) |
 | `position_RELIANCE_…parquet` | `zone_day_dz_rank1_offset_class`, the position class against the daily DZ |
 | `position_week_RELIANCE_…parquet` | `zone_week_dz_rank1_offset_class`, the same against the weekly DZ |
 
@@ -58,8 +59,16 @@ to `databases/turning_points/`. `FROM`, `TO` and `INTERVAL` override the range.
 table and all trades pooled (including a stock × daily-zone move size table):
 
 ```bash
-./venv/bin/python scripts/run_batch.py configs/tp_zone_long_reliance_60m.json --symbols RELIANCE TCS INFY
+./venv/bin/python scripts/run_batch.py configs/tp_zone_long_reliance_60m.json --symbols RELIANCE HAL UNITECH
 ```
+
+Each stock's signal file is found by glob, `unified_<symbol>_<interval>_*.parquet`
+in the config's signal directory, and **its window is clipped to what that file
+covers** — the files do not share one date range, because a stock listed inside
+the window starts at its own date. Two files matching one symbol is an error that
+names them rather than a silent choice. The per-stock table reports each window;
+stocks with different windows saw different markets, so the equity columns are
+not comparable across rows.
 
 ## Entry
 

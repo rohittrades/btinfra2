@@ -1,8 +1,10 @@
 # Rebuild plan — turning points for the tune phase
 
-**Status: step 1 done, step 2 done, nothing built yet.** Decisions below are
-settled (2026-12-03). The cache key is fixed and both services are up; the
-pilot has not been run.
+**Status: all five steps done. The tune phase is rebuilt, verified, and a
+backtest runs over it.** The cache key is fixed, both services are up, and the tune
+phase is rebuilt: **30,079 turning points over 267.6 stock-years, 0 decision
+closes off by more than a rounding error**. Four names cannot be built in tune
+at all and are recorded below. Decisions are settled 2026-12-03/04.
 
 ## Why this is necessary
 
@@ -123,61 +125,168 @@ cd /Users/rohitchaudhary/Desktop/zonedetv1 && venv/bin/uvicorn api:app --host 0.
 Do not run zonedetv1 with `--reload` for this: an accidental source edit
 mid-build would change the fingerprint partway through and split the cache.
 
-## Step 3 — Pilot RELIANCE
+## Step 3 — Pilot RELIANCE — **DONE** (2026-12-03, 22:41:54 → 22:51:55)
 
 ```bash
 FROM=2015-02-02 TO=2022-12-31T15:30:00 scripts/build_turning_points.sh RELIANCE
 ```
 
-Verification gate before any batch — all four must hold:
+**844 turning points × 194 columns in 10m01s.** All four gates hold.
 
-1. **`decision_close` matches the store** at every decision bar (the check that
-   exposed the problem; expect 0 mismatches, not 59%).
-2. **Turning-point count is plausible**: RELIANCE produced 787 over 7.2 years
-   (~109/year) on the old bars, so expect roughly 850 ± 150 over 7.9 years.
-   A wildly different count means the re-adjustment changed detection, which is
-   expected in detail but not in order of magnitude.
-3. **`ohlcv_fingerprint` is recorded** in the unified file's attrs — one entry
-   per zone interval, `{'week': …, 'day': …}` — and the two position files
-   (daily, weekly) match their unified file.
-4. **Wall-clock time per stock**, measured — the batch estimate below is an
-   extrapolation and should be replaced by this number.
+| gate | result |
+|---|---|
+| 1. `decision_close` matches the store | **0 mismatches / 844**, max abs difference 0.000000, against *both* the local parquet store and liveohlc. 13,663 bars on the panel, 0 decision bars off it. The old file was 464/787 wrong |
+| 2. count is plausible | **844 over 7.90 years = 107/year**, against 787 over 7.2 years = 109/year on the old bars. Expected 850 ± 150, so dead centre. 393 long / 451 short; 641 standard / 203 extended |
+| 3. fingerprints recorded, position files match | attrs carry `ohlcv_fingerprint {'week': '89c38f720824', 'day': 'a183e0e6b9fa'}` beside `zonedet_fingerprint f315b8999b19`. The day value was independently reproduced against live liveohlc. Both position files: 844 rows, `extreme_ts` aligned row for row |
+| 4. wall clock | **10m01s**, i.e. **76s per stock-year** — the number step 4 now uses |
 
-## Step 4 — The batch
+**Qualifying `tp_zone_long` signals:** 111 of the 393 longs are `in_band` or
+`through_band` on the daily (98) or weekly (24) rank-1 DZ. Spread by year:
+18 · 25 · 14 · 14 · 11 · 7 · 7 · 15 from 2015 to 2022. For comparison the old
+2019-2026 file gave 91. Still a small sample, as the strategy README says.
 
-43 tune-eligible stocks, **287.9 stock-years**. `FROM` is
-`max(eligible_from, first 60-minute bar)`; `TO` is `2022-12-31T15:30:00`
-throughout.
+**Cache behaviour, as designed:** the build wrote 1,568 new-key entries (784
+week + 784 day) at 64.2 KB each, 98.3 MB. That is **1.86 zonedet calls per
+turning point**, not the 2.55 estimated — cutoffs are shared between turning
+points — at 0.38 s a call. RELIANCE's 2,010 old-key entries (119 MB) were
+untouched and unread, confirming they are off-path.
 
-- 32 stocks get the full window, `FROM=2015-02-02` (7.91 years each)
-- 11 start later: BIOCON and ICICILIFE 2017-03-31 · HAL, ICICIGI and PAGEIND
-  2018-03-31 · WHIRLPOOL 2019-12-31 · SBICARD and SRF 2020-12-31 · ASTRAL and
-  LODHA 2021-12-31
-- **IRFC is excluded**: `eligible_from` is 2022-12-31, the last day of the tune
-  phase, so it has a zero-length window. 42 stocks to build.
+## Step 4 — The batch — **DONE** (2026-12-03 23:18 → 2026-12-04, 4h 37m)
 
-**Cost estimate:** RELIANCE holds 2,010 cache entries for 787 turning points
-(~2.55 zonedet calls each) at 1.5–2 s a call (0.4–1.5 s measured cold on
-2026-12-03, so this may prove pessimistic). 287.9 stock-years × ~109
-turning points ≈ 31,400 turning points ≈ 80,000 calls ≈ **33–44 hours**, about
-an hour a stock. Replace with the pilot's measured number before committing.
+```bash
+caffeinate -i -m -s ./venv/bin/python scripts/build_tune_batch.py
+```
 
-**Disk:** ~56 KB a cache entry × ~80,000 ≈ **5 GB of new cache**, on top of the
-6 GB archived. 130 GB free, so not a constraint.
+`build_turning_points.sh` takes one `FROM` for every stock it is handed, and the
+late entrants each need their own, so step 4 got a driver:
+**`scripts/build_tune_batch.py`**. It is resumable (a stock whose unified file
+exists is skipped, so an interrupted batch is re-run with the same command), a
+failure costs one slot rather than the whole batch, and it computes each stock's
+start and each exclusion's reason from the data rather than a hand-kept list.
 
-Run it in the background, one stock at a time (the script already loops), and
-check progress rather than polling.
+### What was built
 
-## Step 5 — Integration change this forces
+**39 stocks · 30,079 turning points · 267.6 stock-years.** All four gates hold
+across every file:
 
-`scripts/run_batch.py` derives each stock's signal file by swapping the symbol
+| gate | result over all 39 |
+|---|---|
+| 1. `decision_close` vs the store | **0 off-panel, 0 mismatches, worst abs difference 0.000000** |
+| 2. count | **88 to 137 a year, median 113**; RELIANCE's 107 sits mid-band |
+| 3. fingerprints + position files | **39/39** and **39/39** |
+| 4. wall clock | 1.1m to 11.6m a stock; **4h 37m in all**, ~62 s a stock-year |
+
+The first pass built 35 of 41 in 4h 29m; the three repaired stocks took 8m more.
+At 62 s a stock-year the 6-hour estimate from the pilot was itself 25% pessimistic.
+
+### The week map binds, not the day map
+
+Six stocks failed the first pass, all with the same zonedet refusal: too little
+history before the cutoff. The cause is a **data requirement nobody had written
+down** — zonedet needs `LOOKBACK_BARS` plus an ATR seed before a cutoff, and for
+the **week** map that is 170 weekly bars, **3.2 years**. A stock listed inside
+the window therefore waits years, not months. Measured against the live service
+on 2026-12-04 by binary search, and now encoded as `ZONE_MIN_BARS` in the driver
+with instructions to re-measure if zonedetv1's parameters change.
+
+Each stock's `FROM` is now `max(eligible_from, first intraday bar, the date every
+zone map can first be built)`. For three stocks that is later than
+`eligible_from`, and the lost months are a hard constraint, not a choice:
+
+| symbol | eligible_from | built from | bound by | tune years |
+|---|---|---|---|---|
+| ICICILIFE | 2017-03-31 | 2019-12-23 | week map | 3.01 (385 points) |
+| ICICIGI | 2018-03-31 | 2020-12-21 | week map | 2.00 (248 points) |
+| HAL | 2018-03-31 | 2021-06-21 | week map | 1.52 (208 points) |
+
+`sample50_seed2010.csv` is **unchanged** — the locked universe keeps its own
+`eligible_from`, and this later start is a property of the strategy's data needs,
+recorded here and in the driver rather than written back into the sample.
+
+### The four that cannot be built in tune
+
+Per the standing rule, these travel with every result from this batch:
+
+| symbol | why |
+|---|---|
+| SBICARD | no zone map before 2023-06-12 — listed 2020-03-16, so 170 weekly bars land **inside the holdout** |
+| LODHA | no zone map before 2024-07-15, same reason (listed 2021-04-19) |
+| IRFC | no zone map before 2024-04-22; its `eligible_from` was already the tune end |
+| GVKPIL | **stopped trading 2021-08-02 and resumed 2022-08-12**, a 375-day hole inside the window. Its pre-halt 6.5 years are buildable but it is dropped from tune, decided 2026-12-04 |
+
+So the tune phase runs on **39 of 50**: 11 left out — 2 dead names, 5 not listed
+in the window, 3 whose first zone map falls in the holdout, and 1 suspended
+mid-window. Every one of those eleven is a name survivorship bias would have
+deleted silently, which is the point of the sample.
+
+**A kept caveat:** UNITECH has an **83-day gap** (2018-11-30 to 2019-02-21) and
+builds fine. Its 88 points a year is the lowest in the sample and that gap is
+why. The driver's `MAX_INTERIOR_GAP_DAYS = 180` keeps UNITECH and drops GVKPIL;
+the threshold sits between the only two gaps the sample contains.
+
+**Disk:** the batch wrote about 3.5 GB of new-key cache entries, on top of the
+6 GB of old-key entries still on disk. 130 GB free, so not a constraint.
+
+## Step 5 — Integration change this forces — **DONE** (2026-12-04)
+
+`scripts/run_batch.py` derived each stock's signal file by swapping the symbol
 into the base config's path (`unified_RELIANCE_…` → `unified_TCS_…`), which
-assumes **one shared date range**. Per-stock `FROM` breaks that, and
-`--signals-template` with `{symbol}` cannot express it either.
+assumes **one shared date range**. Nine distinct `FROM` dates are now on disk —
+2015-02-02 (31 stocks), then 2017-03-31, 2018-03-31, 2019-12-23, 2019-12-31,
+2020-12-21, 2020-12-31, 2021-06-21 and 2021-12-31 — so that path could not
+address eight of the 39 stocks.
 
-**Fix:** resolve by glob — `unified_<SYM>_<interval>_*.parquet` — and raise if
-it matches zero or more than one file. Silent selection among several ranges is
-exactly the kind of thing that produces a result nobody can reproduce.
+### Two changes, not one
+
+**1. The signal file is found by glob**, `unified_<symbol>_<interval>_*.parquet`
+in the config's signal directory. Zero matches is an error naming where it
+looked; **several matches is a refusal that lists them**, because silently
+choosing among ranges is how a result nobody can reproduce gets made.
+`--signals-template` still overrides for picking a range deliberately.
+
+**2. Each stock's run window is clipped to what its file covers.** This was the
+part the plan missed. `signals.load_signals` refuses a file that does not cover
+the run's `[start, end]`, so a glob alone would still have failed on all eight
+late starters: a batch asked for 2015-2022 would hand HAL's 2021-06-21 file a
+2015 start and raise. `run_batch.py` now reads each file's own
+`from_date`/`to_date` attrs — the same ones that check reads — and clips. Both
+resolution and clipping happen for every stock **before any backtest starts**, so
+a missing or ambiguous file stops the batch immediately rather than an hour in.
+
+The per-stock table gained `from`, `to` and `years` columns, and the report says
+in a line that stocks covering different windows saw different markets, so their
+equity columns are not comparable across rows. The pooled section, which weighs
+each trade equally in R, is unaffected.
+
+### The stale files are archived
+
+Leaving them in place made every overlapping symbol ambiguous under the new glob,
+so the move-aside stopped being optional housekeeping. **294 files (83 MB) for 49
+symbols** — the pre-sample50 Nifty-50 work in ranges `2019-03-12_2026-05-29` and
+`2021-02-01_2026-05-29` — moved to
+`databases/turning_points/_archive_pre_readjustment_2026-12-03/`, with a README
+there saying why they must not be read. 234 live files remain, exactly 39 stocks
+× (unified + two position files) × (parquet + csv).
+
+That archive broke `configs/tp_zone_long_reliance_60m.json`, which pointed
+straight at one of the moved files, so the config now names the rebuilt RELIANCE
+file and the tune window (2015-02-02 → 2022-12-31T15:30:00). The strategy README
+was carrying the old 2019-2026 period too, and now documents the glob and the
+per-stock window.
+
+### Verified
+
+All 39 symbols resolve to exactly one file and a correctly clipped window, and
+the two refusal paths were exercised on purpose: RELIANCE matched two files
+before the archive and was refused by name; an unknown symbol reported where it
+looked.
+
+A real three-stock batch across two different windows then ran end to end —
+RELIANCE 2015-02-02 (107 lots, +0.329R net), HAL 2021-06-21 (18 lots, −0.047R),
+UNITECH 2015-02-02 (67 lots, −0.145R) — and the single-stock `run_backtest.py`
+path agrees with the batch's RELIANCE row exactly (38.90% return, 107
+round-trips). **No conclusion should be drawn from three stocks**; this was an
+integration check, not a result.
 
 ## What stays untouched
 
@@ -186,4 +295,11 @@ exactly the kind of thing that produces a result nobody can reproduce.
   point anyway — one more reason this split costs little.
 - **RELCAPITAL and VIDEOIND** have no Kite price data at all and cannot be built.
   They are the two dead names the sample keeps to defeat survivorship bias, so
-  every result from this rebuild must carry that note, per the standing rule.
+  every result from this rebuild must carry that note, per the standing rule —
+  alongside the other nine in step 4's exclusion tables.
+- **The old 2019-2026 signal files** are archived, not deleted, under
+  `databases/turning_points/_archive_pre_readjustment_2026-12-03/`. They were
+  built on pre-adjustment bars and must not be read; `signals.py`'s
+  `decision_close` assertion refuses them anyway.
+- **The 6 GB of old-key zonedet cache entries** are still on disk and still
+  unreachable. Deleting them would reclaim the space; nothing depends on it.
