@@ -26,14 +26,18 @@ failure would mean:
      undershoots. Reported per stock, not averaged away.
 
   3. RANDOM ENTRIES REPRODUCE THE POOL. Draw N random (stock, bar) pairs inside
-     each stock's eligible window, hold a fixed number of bars, exit at the
-     close. A random entry is a uniform sample from the pool of all forward
+     each stock's membership SPELLS -- the years it was actually in the Nifty
+     50, which is a set of windows and not one -- hold a fixed number of bars,
+     exit at the close. The null a strategy is read against has to come from the
+     same universe the strategy could trade, or it is another market's null.
+     Exits are not gated, matching the strategy: a lot opened on the last
+     eligible bar runs its course. A random entry is a uniform sample from the pool of all forward
      returns of that length, so the trades' mean gross return must land on the
      pool's own mean within sampling error. An off-by-one bar, a look-ahead, or
      a fill at the wrong price would bias it. The same run also checks that
      money is conserved (sum of trade P&L == equity change), that a seed is
      reproducible, that cutting the run early changes nothing before the cut,
-     and that no trade happens outside a stock's eligible window.
+     and that no entry happens outside a stock's membership spells.
 
 Check 3 doubles as the null a strategy must beat: random entries in a rising
 market make money, so "positive" is not evidence of anything. The distribution
@@ -73,6 +77,9 @@ from btinfra.strategy import BarContext, Strategy  # noqa: E402
 
 from _fixtures import BuyAndHold  # noqa: E402
 
+#: One stock's membership as (first bar, last bar) index pairs on a panel.
+Spells = tuple[tuple[int, int], ...]
+
 CAPITAL = 1_000_000.0
 PAISA = 0.01  # the unit an assertion on rupees is allowed to miss by
 FAILURES: list[str] = []
@@ -101,7 +108,14 @@ def rel(a: float, b: float) -> float:
 
 def hold_one(src, member, weight: float, interval: str, start, end) -> dict | None:
     """Run buy-and-hold (weight>0) or sell-and-hold (weight<0) on one stock over
-    its eligible window and measure the engine against the price series."""
+    its eligible window and measure the engine against the price series.
+
+    The window is the outer bound of membership, so for a stock that left the
+    index and came back (VEDL) the hold spans the gap. That is deliberate: this
+    check is an engine identity -- equity == cash + shares x close -- and needs
+    one unbroken hold to test. The `spells` column says when a stock has more
+    than one; the strategy's own universe gate is what honours them.
+    """
     sym = member.tradingsymbol
     lo, hi = member.window(floor=start, ceil=end)
     if lo >= hi:
@@ -148,7 +162,8 @@ def hold_one(src, member, weight: float, interval: str, start, end) -> dict | No
     return {
         "symbol": member.symbol,
         "tradingsymbol": sym,
-        "cohort": member.cohort,
+        "cohorts": len(member.cohort_years),
+        "spells": len(member.merged_spans),
         "from": str(lo.date()),
         "to": str(hi.date()),
         "n_bars": panel.n_bars,
@@ -301,14 +316,15 @@ class RandomEntries(Strategy):
 
     Entries and exits are explicit fills at a bar's own close, so they are
     look-ahead-safe by construction and go through the engine's normal
-    slippage/cost path. `windows` maps symbol -> (first bar, last bar) index on
-    the panel: a stock is untouchable outside it, which is what keeps the
-    sample's survivorship control intact.
+    slippage/cost path. `windows` maps symbol -> the (first bar, last bar) index
+    pairs of its membership spells: a stock cannot be entered outside them,
+    which is what keeps the point-in-time universe honest. An exit may land past
+    a spell's end, as a strategy's lot may.
     """
 
     def __init__(
         self,
-        windows: dict[str, tuple[int, int]],
+        windows: dict[str, Spells],
         seed: int = 0,
         n_entries: int = 200,
         hold_bars: int = 20,
@@ -355,15 +371,11 @@ class RandomEntries(Strategy):
         pool_sym: list[np.ndarray] = []
         pool_bar: list[np.ndarray] = []
         names: list[str] = []
-        for s, (lo, hi) in self.windows.items():
+        for s, spells in self.windows.items():
             j = self._col.get(s)
             if j is None:
                 continue
-            idx = np.arange(self._n)
-            # room to hold, and a price to enter on
-            okay = (np.isfinite(raw[:, j]) & (idx >= lo)
-                    & (idx <= min(hi, self._n - 1) - self.hold_bars - 1))
-            picks = np.flatnonzero(okay)
+            picks = entry_candidates(raw[:, j], spells, self.hold_bars)
             if picks.size:
                 pool_sym.append(np.full(picks.size, len(names)))
                 pool_bar.append(picks)
@@ -438,47 +450,94 @@ class RandomEntries(Strategy):
         return {"random_lots": log}
 
 
-def pool_forward_returns(panel: Panel, windows: dict[str, tuple[int, int]],
+def entry_candidates(closes: np.ndarray, spells: Spells, hold: int) -> np.ndarray:
+    """Bar indices a lot may be ENTERED on, for one stock's column of closes.
+
+    Three conditions: inside a membership spell, the stock traded that bar, and
+    a later bar exists to exit at `hold` bars on. The room to hold is measured
+    on the panel, not on the spell, because membership gates entries only — a
+    lot opened on the last eligible bar runs its course.
+
+    Both the draw and the reference pool call this, so "the trades sample the
+    pool" holds by construction rather than by two code paths agreeing.
+
+    "Traded" means a **positive** close, not merely a finite one. Kite's
+    intraday history serves runs of `0.00` for sessions it has no data for, and
+    `np.isfinite(0.0)` is True, so this function used to offer those bars as
+    entries: check 3 then printed `mean +nan%` for the forward-return pool and
+    died with `ZeroDivisionError` sizing a lot against a ₹0.00 price. The store
+    is repaired upstream (kitedataloader's `kdl/defects.py`) and btinfra's
+    `canonical_frame()` drops such bars on load, so this is the third of three
+    guards rather than the only one.
+    """
+    finite = np.flatnonzero(np.isfinite(closes) & (closes > 0))
+    if not finite.size:
+        return np.array([], dtype=int)
+    inside = np.zeros(closes.size, dtype=bool)
+    for lo, hi in spells:
+        inside[lo:hi + 1] = True
+    starts = finite[inside[finite]]
+    # Exit at the next bar that traded at or after start+hold, exactly as a lot
+    # does. `finite` is sorted, so searchsorted finds each one at once.
+    pos = np.searchsorted(finite, starts + hold, side="left")
+    return starts[pos < finite.size]
+
+
+def pool_forward_returns(panel: Panel, windows: dict[str, Spells],
                          hold: int) -> np.ndarray:
-    """Every close-to-close `hold`-bar return available inside the windows — the
-    population a random entry samples from. Computed straight from the panel,
-    with no engine involved, so it is an independent reference."""
+    """Every close-to-close `hold`-bar return a random entry could have drawn —
+    the population it samples from. Computed straight from the panel, with no
+    engine involved, so it is an independent reference."""
     raw = panel.closes.to_numpy()
     col = {s: j for j, s in enumerate(panel.symbols)}
     out: list[np.ndarray] = []
-    n = len(panel.timeline)
-    for s, (lo, hi) in windows.items():
+    for s, spells in windows.items():
         j = col.get(s)
         if j is None:
             continue
         c = raw[:, j]
-        idx = np.arange(n)
-        okay = np.isfinite(c) & (idx >= lo) & (idx <= min(hi, n - 1) - hold - 1)
-        starts = np.flatnonzero(okay)
+        starts = entry_candidates(c, spells, hold)
         if not starts.size:
             continue
-        # Exit at the next bar that traded at or after start+hold, exactly as a
-        # lot does. `finite` is sorted, so searchsorted finds each one at once.
         finite = np.flatnonzero(np.isfinite(c))
-        pos = np.searchsorted(finite, starts + hold, side="left")
-        keep = pos < finite.size
-        a, b = starts[keep], finite[pos[keep]]
-        out.append(c[b] / c[a] - 1.0)
+        b = finite[np.searchsorted(finite, starts + hold, side="left")]
+        out.append(c[b] / c[starts] - 1.0)
     return np.concatenate(out) if out else np.array([])
 
 
-def panel_windows(panel: Panel, members) -> dict[str, tuple[int, int]]:
-    """Each stock's eligible window as first/last index on the panel timeline."""
+def panel_windows(panel: Panel, members) -> dict[str, Spells]:
+    """Each stock's membership spells as (first, last) index pairs on the panel.
+
+    Spells, not one window. A stock that left the Nifty 50 but still trades has
+    `last_trade_date` None — that field means delisted, not "left the index" —
+    so a single window ran to the end of the panel and the null sampled years
+    the strategy could never have entered. Ends are session-inclusive, so an
+    intraday bar on the last eligible day counts.
+    """
     tl = panel.timeline
-    out: dict[str, tuple[int, int]] = {}
+
+    def last_bar_on(day: pd.Timestamp) -> int:
+        """Index of the last bar on `day`. Searching for the NEXT midnight keeps
+        this exact without naming an end-of-day instant: a timeline stored in
+        microseconds cannot hold 23:59:59.999999999, and `searchsorted` refuses
+        a lossy conversion rather than rounding it."""
+        nxt = day.normalize() + pd.Timedelta(days=1)
+        return int(tl.searchsorted(nxt, side="left")) - 1
+
+    out: dict[str, Spells] = {}
     for m in members:
         if m.tradingsymbol not in panel.symbols:
             continue
-        lo = int(tl.searchsorted(m.eligible_from, side="left"))
-        hi = (len(tl) - 1 if m.last_trade_date is None
-              else int(tl.searchsorted(m.last_trade_date, side="right")) - 1)
-        if lo <= hi:
-            out[m.tradingsymbol] = (lo, hi)
+        stop = (len(tl) - 1 if m.last_trade_date is None
+                else last_bar_on(m.last_trade_date))
+        spells: list[tuple[int, int]] = []
+        for a, b in m.merged_spans:
+            lo = int(tl.searchsorted(a.normalize(), side="left"))
+            hi = min(last_bar_on(b), stop)
+            if lo <= hi:
+                spells.append((lo, hi))
+        if spells:
+            out[m.tradingsymbol] = tuple(spells)
     return out
 
 
@@ -496,8 +555,9 @@ def check_random(src, members, interval: str, start, end,
                         pd.Timestamp(start).to_pydatetime(),
                         pd.Timestamp(end).to_pydatetime())
     windows = panel_windows(panel, members)
+    n_spells = sum(len(v) for v in windows.values())
     print(f"  panel {panel.n_bars:,} bars x {len(panel.symbols)} stocks; "
-          f"{len(windows)} eligible windows")
+          f"{len(windows)} stocks in {n_spells} membership spells")
 
     cost_model = IndianEquityCostModel.delivery()
     eng = BacktestEngine(cost_model=cost_model, slippage=BpsSlippage(0.0))
@@ -523,16 +583,22 @@ def check_random(src, members, interval: str, start, end,
     ok(abs(float(lots.costs.sum()) - float(t['cost'].sum())) <= PAISA,
        "Σ lot costs == Σ blotter costs")
 
-    # -- nothing trades outside its eligible window ------------------------
+    # -- nothing is ENTERED outside its membership spells -------------------
+    # Exits are not checked on purpose: a lot opened on the last eligible bar
+    # runs its course, so an exit past a spell's end is the policy working.
     by_sym = {m.tradingsymbol: m for m in members}
     bad = []
     for r in lots.itertuples(index=False):
         m = by_sym[r.symbol]
-        if r.entry_ts < m.eligible_from:
-            bad.append(f"{r.symbol} entered {r.entry_ts} before {m.eligible_from.date()}")
-        if m.last_trade_date is not None and r.exit_ts > m.last_trade_date:
-            bad.append(f"{r.symbol} exited {r.exit_ts} after {m.last_trade_date.date()}")
-    ok(not bad, f"no trade outside a stock's eligible window{'' if not bad else ': ' + bad[0]}")
+        if not m.tradable_on(r.entry_ts):
+            spells = ", ".join(f"{a.date()}..{b.date()}" for a, b in m.merged_spans)
+            bad.append(f"{r.symbol} entered {r.entry_ts}, outside [{spells}]")
+        if (m.last_trade_date is not None
+                and r.exit_ts > cohorts.session_end(m.last_trade_date)):
+            bad.append(f"{r.symbol} exited {r.exit_ts}, after it stopped trading on "
+                       f"{m.last_trade_date.date()}")
+    ok(not bad, "every entry inside its stock's membership spells, nothing after "
+                f"delisting{'' if not bad else ': ' + bad[0]}")
 
     # -- a seed is reproducible -------------------------------------------
     _, res_b, lots_b = run(0)

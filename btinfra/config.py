@@ -2,9 +2,10 @@
 Central configuration for btinfra (backtesting infrastructure).
 
 Paths point at the shared SuperTrader `databases/` root. The on-disk OHLCV
-store is written by `kitedataloader` and its contract is documented in
-`<kitedataloader>/SCHEMA.md`. btinfra only ever *reads* that store; it never
-writes into it.
+store is livedf's build (`databases/livedf/ready`), the same one liveohlc
+serves; its layout is the partitioned-parquet contract in
+`<livedf>/SCHEMA.md`. btinfra only ever *reads* that store; it never writes
+into it.
 
 Everything here is overridable via environment variables so a run can point at
 a different data root (e.g. a fixture dir in tests) without code changes.
@@ -26,8 +27,11 @@ DATABASES_ROOT: Path = Path(
         "/Users/rohitchaudhary/SuperTrader/databases",
     )
 )
-# The partitioned parquet OHLCV store (kitedataloader contract).
-DATA_ROOT: Path = Path(os.environ.get("DATA_ROOT", str(DATABASES_ROOT / "kite_ohlcv")))
+# The partitioned parquet OHLCV store: the same one liveohlc serves, so a local
+# read and an API read see the same bars. Since 2026-12-08 that is livedf's
+# corrected build; `kite_ohlcv` is now versioned (`v0/exchange=NSE/...`) and
+# no longer read by liveohlc, so pointing here at it would split the two.
+DATA_ROOT: Path = Path(os.environ.get("DATA_ROOT", str(DATABASES_ROOT / "livedf" / "ready")))
 INDEX_CONSTITUENTS_DIR: Path = DATABASES_ROOT / "index_constituents"
 NSE_UNIVERSE_DIR: Path = DATABASES_ROOT / "nse_universe"
 # The point-in-time Nifty 50 universe every backtest draws from: the stocks
@@ -37,15 +41,6 @@ COHORTS_CSV: Path = Path(
     os.environ.get(
         "BTINFRA_COHORTS",
         str(NSE_UNIVERSE_DIR / "lists" / "nifty50_cohorts.csv"),
-    )
-)
-# Superseded by COHORTS_CSV on 2026-12-04 — a sample fixed in 2010 controls
-# survivorship bias but drifts out of large-cap. Kept so the existing runs in
-# results/ stay reproducible (see data/sample50.py); do not point new work here.
-SAMPLE50_CSV: Path = Path(
-    os.environ.get(
-        "BTINFRA_SAMPLE50",
-        str(NSE_UNIVERSE_DIR / "sample50" / "sample50_seed2010.csv"),
     )
 )
 TRADING_DAYS_PATH: Path = DATABASES_ROOT / "trading_calendar" / "trading_days.parquet"
@@ -63,7 +58,7 @@ TRADING_DAYS_PATH: Path = DATABASES_ROOT / "trading_calendar" / "trading_days.pa
 # untouched until a strategy is finished: every look at it spends it.
 BACKTEST_START: str = "2015-01-01"  # first intraday bar is 2015-02-02
 HOLDOUT_START: str = "2023-01-01"  # tuning ends the day before
-BACKTEST_END: str = "2026-12-31"  # the store ends 2026-12-02
+BACKTEST_END: str = "2026-12-31"  # the store ends 2026-11-30
 
 PHASES: dict[str, tuple[str, str]] = {
     # 2015-2022: eight complete calendar years, for fitting anything at all

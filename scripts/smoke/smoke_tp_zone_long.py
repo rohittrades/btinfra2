@@ -12,7 +12,10 @@ Checks:
   3. With costs and slippage, the lots' net P&L adds up to the equity change.
   4. Look-ahead: on a random walk, a run cut at bar k gives the same lots (and
      equity) as the full run for everything that closed before the cut.
-  5. Loader (if the files exist): counts, no forward_* columns, loud failures.
+  5. The universe gate, with a broken spell (VEDL's shape): entries only inside
+     the spells, nothing in the gap, and a lot opened on the last eligible bar
+     finishes inside the gap rather than being squared off at the boundary.
+  6. Loader (if the files exist): counts, no forward_* columns, loud failures.
 """
 
 from __future__ import annotations
@@ -33,8 +36,10 @@ from strategies.tp_zone_long import TpZoneLong, load_signals  # noqa: E402
 from _fixtures import synthetic_panel  # noqa: E402
 
 CAPITAL = 1_000_000.0
+# The benchmark's own RELIANCE file (see BENCHMARK.md). Its counts below are the
+# benchmark's: 104 signals, matching RELIANCE's row in that run's per_stock.csv.
 UNIFIED = Path("/Users/rohitchaudhary/SuperTrader/databases/turning_points/"
-               "unified_RELIANCE_60minute_2019-03-12_2026-05-29.parquet")
+               "unified_RELIANCE_60minute_2015-04-01_2022-12-31.parquet")
 
 
 def hr(title: str) -> None:
@@ -147,24 +152,59 @@ def main() -> None:
         assert np.allclose(res_full.equity.iloc[: k - 1], res_k.equity.iloc[: k - 1])
         print(f"  ✓ k={k}: {len(a)} closed lots and the equity curve match the full run")
 
-    hr("5. Loader on the real turningpoint files")
+    hr("5. Universe gate across a broken spell")
+    # VEDL's shape, in miniature: a member, two years out, a member again. Daily
+    # bars so the windows read as dates, flat bars so only the time stop fires.
+    panel = synthetic_panel([FLAT] * 14, start="2024-01-01", freq="D")
+    spells = [["2024-01-01", "2024-01-04"], ["2024-01-10", "2024-01-14"]]
+    #            bars 0-3 in              gap: bars 4-8              bars 9-13 in
+    sig = signals_at(panel, [(3, 98.0, 4.0),    # last eligible bar of spell 1
+                             (6, 98.0, 4.0),    # inside the gap
+                             (9, 98.0, 4.0)])   # first bar of spell 2
+    _, out = run(panel, sig, entry_windows=spells, time_stop_bars=3)
+    lots, signals = out["lots"], out["signals"]
+
+    assert list(signals["in_universe"]) == [True, False, True], signals
+    assert (signals["skip_reason"].fillna("").tolist()
+            == ["", "not_in_universe", ""]), signals
+    assert len(lots) == 2, lots
+    assert list(lots["entry_i"]) == [3, 9] and list(lots["exit_i"]) == [6, 12], lots
+    assert set(lots["exit_reason"]) == {"time"}, lots
+    print("  ✓ the gap signal never became a lot (not_in_universe); "
+          "the other two did")
+
+    boundary = lots.iloc[0]
+    gap_lo, gap_hi = panel.timeline[4], panel.timeline[8]
+    assert gap_lo <= boundary.exit_ts <= gap_hi, dict(boundary)
+    print(f"  ✓ the lot opened on the last eligible bar ({boundary.entry_ts.date()}) "
+          f"ran on to its time stop at {boundary.exit_ts.date()}, inside the gap "
+          f"({gap_lo.date()}..{gap_hi.date()}) — entries are gated, exits are not")
+
+    # The control: without the gate those same signals are all tradable, so it is
+    # the gate doing this and not the bars.
+    _, out_ungated = run(panel, sig, time_stop_bars=3)
+    assert len(out_ungated["lots"]) == 3, out_ungated["lots"]
+    assert out_ungated["signals"]["in_universe"].all()
+    print("  ✓ ungated, the same signals give 3 lots — the gate is what refused one")
+
+    hr("6. Loader on the real turningpoint files")
     if not UNIFIED.exists():
         print(f"  - skipped: {UNIFIED} not found")
     else:
-        kw = dict(symbol="RELIANCE", start=pd.Timestamp("2019-03-12 09:15"),
-                  end=pd.Timestamp("2026-05-29 15:15"))
+        kw = dict(symbol="RELIANCE", start=pd.Timestamp("2015-04-01 09:15"),
+                  end=pd.Timestamp("2022-12-30 15:15"))
         sig = load_signals(UNIFIED, **kw)
         assert not any(c.startswith("forward_") for c in sig.columns)
-        assert sig["day_hit"].sum() == 72 and sig["week_hit"].sum() == 32 and len(sig) == 91, \
+        assert sig["day_hit"].sum() == 93 and sig["week_hit"].sum() == 21 and len(sig) == 104, \
             sig.attrs["funnel"]
         filt = load_signals(UNIFIED, zone_filters={"day": {"atr_move_cat": ["M", "L", "XL"]}}, **kw)
-        assert filt["day_hit"].sum() == 50 and not filt["day_atr_move_cat"][filt["day_hit"]].isin(
+        assert filt["day_hit"].sum() == 53 and not filt["day_atr_move_cat"][filt["day_hit"]].isin(
             ["XS", "S"]).any()
-        print(f"  ✓ 91 signals (72 day, 32 week hits); filter M/L/XL on day -> "
+        print(f"  ✓ 104 signals (93 day, 21 week hits); filter M/L/XL on day -> "
               f"{int(filt['day_hit'].sum())} day hits")
         for bad, why in ((dict(zone_filters={"day": {"no_such": ["x"]}}), "unknown field"),
                          (dict(symbol="TCS"), "wrong symbol"),
-                         (dict(end=pd.Timestamp("2026-06-30")), "range not covered")):
+                         (dict(end=pd.Timestamp("2023-06-30")), "range not covered")):
             try:
                 load_signals(UNIFIED, **{**kw, **bad})
             except ValueError:

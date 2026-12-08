@@ -7,12 +7,10 @@ Every backtest draws its universe from
 reconstitution and held to the next one. See `nse_universe/METHODOLOGY.md` §12
 (D15–D24).
 
-This replaces `sample50`, which fixed its 50 names once in 2010. That controlled
-survivorship bias but not **universe drift**: a name picked for being large in
-2010 can be a smallcap by 2020, so the backtest quietly stops being a large-cap
-backtest. The cohorts file fixes that by moving the universe instead of the
-stocks. `sample50` is kept importable so the 41 existing runs in `results/`
-stay reproducible — do not delete it.
+A fixed list of names controls survivorship bias but not **universe drift**: a
+name picked for being large in one year can be a smallcap a decade later, so the
+backtest quietly stops being a large-cap backtest. The cohorts file avoids that
+by moving the universe instead of the stocks.
 
 The file is one row per **(stock, cohort year)**, 600 rows over 80 stocks, not
 one row per stock. Three columns carry the bias control, and a run must honour
@@ -32,8 +30,20 @@ all three:
     `tradable_to` clipped to its last session (HDFC 2023-07-12, merged into
     HDFCBANK).
 
-Report by `symbol`, trade by `kite_tradingsymbol`: they differ for renamed names
-(TATAMOTORS→TMPV, CADILAHC→ZYDUSLIFE).
+Report by `symbol`, trade by `kite_tradingsymbol`. In this file they are equal
+for all 77 tradable names: a rename shows up as `symbol_then` (the ticker NSE
+published that year) differing from `symbol` — SSLT→VEDL, INFRATEL→INDUSTOWER,
+IBULHSGFIN→SAMMAANCAP, TATAMOTORS→TMPV, LTIM→LTM. Keep reading
+`kite_tradingsymbol` anyway: that is the contract, and it is what the price
+store answers to.
+
+**Entries are gated, exits are not** (decided 2026-12-05). A run may only
+*enter* a stock on a bar inside one of its spells; a lot already open when the
+stock leaves the index at a March review runs on to its own stop, target or
+time stop. Squaring off at the review would be an exit the strategy never
+asked for, and the time stop bounds how far past the boundary a lot can live.
+So `Member.entry_windows()` is what a run gates entries with, and a run's end
+must be padded past the last spell for those lots to finish naturally.
 
 **The open cohort ends where the data did.** Cohort 2026 is capped at
 2026-12-01, the last session the universe was built from, not at the next March
@@ -64,6 +74,25 @@ DATE_COLS: tuple[str, ...] = (
 
 Span = tuple[pd.Timestamp, pd.Timestamp]
 
+def session_end(when: str | pd.Timestamp) -> pd.Timestamp:
+    """The last instant of `when`'s day, if `when` is a bare date.
+
+    Every date in the cohorts file is a date, but an intraday bar carries a
+    time: `2020-03-31 09:15` is not `<= 2020-03-31 00:00`. Comparing a 60-minute
+    bar against a raw window end would throw away the final eligible session —
+    seven bars a stock, silently. A timestamp that already has a time is left
+    alone.
+    """
+    t = pd.Timestamp(when)
+    return t if t != t.normalize() else t.normalize() + pd.Timedelta(days=1) - pd.Timedelta(1, "ns")
+
+
+#: Two cohort-year spans closer than this are the same spell: a stock that stays
+#: in the index gets one row a year, and consecutive rows are a weekend apart. A
+#: genuine index exit is a year or more (VEDL, 2016-04-01 → 2018-04-02), so
+#: anything under a week cannot be one.
+SPELL_GAP = pd.Timedelta(days=5)
+
 
 @dataclass(frozen=True)
 class Membership:
@@ -88,10 +117,9 @@ class Membership:
 class Member:
     """One stock, with every spell it was a member for.
 
-    `eligible_from` and `last_trade_date` keep the names `sample50` used, so
-    callers written against that contract still work. They are a lossy view of
-    `spans` whenever membership has a gap, so anything deciding whether a given
-    bar may be traded should ask `tradable_on()` instead.
+    `eligible_from` and `last_trade_date` are a lossy view of `spans` whenever
+    membership has a gap, so anything deciding whether a given bar may be traded
+    should ask `tradable_on()` instead.
     """
 
     symbol: str
@@ -122,8 +150,48 @@ class Member:
         return list(ys) == list(range(ys[0], ys[-1] + 1))
 
     def tradable_on(self, when: str | pd.Timestamp) -> bool:
+        """Could this bar be entered? Session-inclusive at both ends, so an
+        intraday bar on the first or last eligible day counts."""
         t = pd.Timestamp(when)
-        return any(a <= t <= b for a, b in self.spans)
+        return any(a.normalize() <= t <= session_end(b) for a, b in self.spans)
+
+    @property
+    def merged_spans(self) -> tuple[Span, ...]:
+        """`spans` with consecutive cohort years joined into one spell.
+
+        One row per cohort year means a stock held since 2015 has 12 spans whose
+        ends and starts are only a weekend apart. Those are one unbroken spell;
+        only a real index exit leaves a gap worth keeping (VEDL's is two years).
+        `SPELL_GAP` is the cut-off. Raw `spans` stays as the file has it.
+        """
+        out: list[list[pd.Timestamp]] = []
+        for a, b in sorted(self.spans):
+            if out and a - out[-1][1] <= SPELL_GAP:
+                out[-1][1] = max(out[-1][1], b)
+            else:
+                out.append([a, b])
+        return tuple((a, b) for a, b in out)
+
+    def entry_windows(
+        self,
+        floor: str | pd.Timestamp | None = None,
+        ceil: str | pd.Timestamp | None = None,
+    ) -> tuple[Span, ...]:
+        """The bars a run may ENTER on: `merged_spans` clipped to the run's range.
+
+        Exits are deliberately not gated — see the module docstring. Hand these
+        to the strategy; pad the run's end with `exit_tail` so a lot opened on
+        the last eligible bar can still resolve on its own terms.
+        """
+        lo = pd.Timestamp(floor) if floor is not None else None
+        hi = pd.Timestamp(ceil) if ceil is not None else None
+        out: list[Span] = []
+        for a, b in self.merged_spans:
+            a2 = max(a, lo) if lo is not None else a
+            b2 = min(b, hi) if hi is not None else b
+            if a2 <= b2:
+                out.append((a2, b2))
+        return tuple(out)
 
     def window(
         self,
@@ -243,7 +311,7 @@ def backtestable(
 
     Report the exclusions. A stock here was genuinely in the Nifty 50 during the
     window and is still missing from the result, so every number the run produces
-    is that much kinder than reality. Same contract as `sample50.backtestable`.
+    is that much kinder than reality.
     """
     usable: list[Member] = []
     excluded: list[tuple[Member, str]] = []
@@ -265,6 +333,21 @@ def symbols(
     """Tradingsymbols a run can use (the price-store names)."""
     usable, _ = backtestable(path, as_of=as_of, since=since)
     return [m.tradingsymbol for m in usable]  # type: ignore[misc]
+
+
+def by_tradingsymbol(
+    path: str | Path | None = None,
+    as_of: str | pd.Timestamp | None = None,
+    since: str | pd.Timestamp | None = None,
+) -> dict[str, Member]:
+    """Backtestable members keyed by the name the price store answers to.
+
+    A run is handed tradingsymbols, so this is how it finds the membership it
+    has to honour. Names with no price data are absent by construction — they
+    are exclusions, not tradable stocks.
+    """
+    usable, _ = backtestable(path, as_of=as_of, since=since)
+    return {m.tradingsymbol: m for m in usable}  # type: ignore[misc]
 
 
 def breadth(path: str | Path | None = None) -> pd.DataFrame:

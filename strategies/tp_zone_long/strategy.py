@@ -25,6 +25,19 @@ Per bar, for the strategy's one symbol:
 Look-ahead: a signal is acted on at the close of its own decision bar, when it
 first becomes known; exits only use levels set at entry and the current bar's
 own prices. `equity` for sizing is the decision bar's mark, before its fills.
+
+Universe: with `entry_windows` set, a signal whose decision bar falls outside
+them never becomes a lot — it is kept in the signals table as
+`not_in_universe`, so the count is visible rather than silently missing. That
+count is not the whole of what the universe excluded: a runner also trims the
+run's window to membership, so most off-universe signals are never in the panel
+to begin with. What lands here is what the window still lets through — a
+stock's gap years, and the tail the window is padded by. The
+windows come from the point-in-time Nifty 50 (`btinfra.data.cohorts`), and they
+gate ENTRIES ONLY: a lot already open when the stock leaves the index runs on
+to its own stop, target or time stop (decided 2026-12-05). Without the
+parameter the strategy trades every signal, which is right for a single-symbol
+run and wrong for a universe batch — `scripts/run_batch.py` sets it.
 """
 
 from __future__ import annotations
@@ -37,6 +50,7 @@ from typing import Iterable, Mapping
 import numpy as np
 import pandas as pd
 
+from btinfra.data.cohorts import session_end
 from btinfra.execution import FillRequest
 from btinfra.strategy import BarContext, Strategy, register
 
@@ -45,6 +59,29 @@ from .signals import DEFAULT_CLASSES, DEFAULT_TP_TYPES, load_signals
 #: Columns a signal table must have (from `load_signals`, or built by hand in tests).
 SIGNAL_COLUMNS: tuple[str, ...] = ("tp_type", "decision_ts", "price", "decision_close",
                                    "day_atr_28", "maps_hit")
+
+
+def _parse_windows(
+    windows: Iterable[Iterable[str | pd.Timestamp]] | None,
+) -> tuple[tuple[pd.Timestamp, pd.Timestamp], ...] | None:
+    """`[[from, to], ...]` as timestamps, sorted. None means no universe gate.
+
+    An empty list is not the same as None: it says this stock was never a member
+    of the run's universe, so it must trade nothing. Refusing it here would turn
+    a correct, empty result into a crash mid-batch.
+    """
+    if windows is None:
+        return None
+    out: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    for w in windows:
+        a, b = (pd.Timestamp(x) for x in w)
+        if a > b:
+            raise ValueError(f"entry window {a} .. {b} ends before it starts")
+        # The ends are dates. An intraday bar on the last eligible day is inside
+        # the window, so stretch a bare date to the end of its session; see
+        # `cohorts.session_end`.
+        out.append((a.normalize() if a == a.normalize() else a, session_end(b)))
+    return tuple(sorted(out))
 
 
 @dataclass
@@ -83,6 +120,7 @@ class TpZoneLong(Strategy):
         classes: Iterable[str] = DEFAULT_CLASSES,
         tp_types: Iterable[str] = DEFAULT_TP_TYPES,
         zone_filters: Mapping[str, Mapping[str, Iterable]] | None = None,
+        entry_windows: Iterable[Iterable[str | pd.Timestamp]] | None = None,
         stop_depth_datr: float = 0.25,
         rrr: float = 2.5,
         risk_per_trade: float = 0.01,
@@ -93,6 +131,7 @@ class TpZoneLong(Strategy):
         self.symbol = symbol
         self.maps, self.classes, self.tp_types = tuple(maps), tuple(classes), tuple(tp_types)
         self.zone_filters = zone_filters or {}
+        self.entry_windows = _parse_windows(entry_windows)
         self.stop_depth_datr = float(stop_depth_datr)
         self.rrr = float(rrr)
         self.risk_per_trade = float(risk_per_trade)
@@ -140,9 +179,24 @@ class TpZoneLong(Strategy):
                 f"and the backtest are not reading the same bars"
             )
         sig = sig.assign(bar=bar)
+        # The universe gate. Entries only: a lot already open when its stock
+        # leaves the index finishes on its own terms, so nothing here touches
+        # exits. Off-universe signals stay in the table, marked, because "this
+        # stock was not in the Nifty 50 that year" is a result, not a gap.
+        if self.entry_windows is None:
+            in_universe = pd.Series(True, index=sig.index)
+        else:
+            ts = pd.DatetimeIndex(sig["decision_ts"])
+            in_universe = pd.Series(False, index=sig.index)
+            for a, b in self.entry_windows:
+                in_universe |= pd.Series((ts >= a) & (ts <= b), index=sig.index)
+        sig = sig.assign(in_universe=in_universe)
         self.signals = sig
+        self.skipped: dict[object, str] = {
+            tp: "not_in_universe" for tp in sig.index[~in_universe]
+        }
         self._by_bar: dict[int, list] = {}
-        for tp, row in sig.iterrows():
+        for tp, row in sig[in_universe].iterrows():
             self._by_bar.setdefault(int(row["bar"]), []).append((tp, row))
 
         self._o = panel.opens[self.symbol].to_numpy()
@@ -152,7 +206,6 @@ class TpZoneLong(Strategy):
         self._last_i = panel.n_bars - 1
         self.open_lots: list[Lot] = []
         self.closed_lots: list[Lot] = []
-        self.skipped: dict[object, str] = {}
         self._fills: list[FillRequest] = []
 
     # --------------------------------------------------------------- per bar

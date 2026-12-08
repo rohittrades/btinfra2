@@ -60,6 +60,17 @@ def canonical_frame(df: pd.DataFrame, interval: str) -> pd.DataFrame:
     as-is each mis-stamped bar lands on its own slot in the master timeline and
     fragments cross-sectional alignment. The sort+dedup then keeps the earliest
     (true midnight) row per date.
+
+    **Bars with a non-positive price are dropped here**, which is the one place
+    that guarantees nothing downstream can ever trade one. Kite's intraday
+    history serves runs of `0.00` for sessions it has no data for, and a lot can
+    then "exit" at ₹0.00, because `entry_candidates()` and the engine's
+    `np.isfinite` tests both read `0.00` as a tradeable price (it is finite).
+    The store itself is corrected by livedf (`livedf/DEFECTS.md`), so in normal
+    operation this drops nothing; it is here so that a fabricated fill is
+    unrepresentable rather than merely unlikely. A dropped bar is absent, so `Panel.build`'s
+    `concat` turns it into NaN and the engine reads it as "did not trade" —
+    which is the truth.
     """
     if df.empty:
         return empty_bars()
@@ -67,6 +78,11 @@ def canonical_frame(df: pd.DataFrame, interval: str) -> pd.DataFrame:
     df["datetime"] = pd.to_datetime(df["datetime"])
     if interval == INTERVAL_DAY:
         df["datetime"] = df["datetime"].dt.normalize()
+    price_cols = [c for c in ("open", "high", "low", "close") if c in df.columns]
+    if price_cols:
+        df = df[(df[price_cols] > 0).all(axis=1)]
+        if df.empty:
+            return empty_bars()
     df = (
         df.sort_values("datetime")
         .drop_duplicates(subset=["datetime"], keep="first")
