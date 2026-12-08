@@ -9,7 +9,7 @@ from .local import LocalParquetSource
 from .kite import KiteSource
 from .factory import make_source
 from .features import FeatureAPI
-from . import calendar, sample50, universe
+from . import calendar, cohorts, universe
 
 __all__ = [
     "DataSource",
@@ -22,6 +22,6 @@ __all__ = [
     "make_source",
     "FeatureAPI",
     "calendar",
-    "sample50",
+    "cohorts",
     "universe",
 ]

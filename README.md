@@ -3,8 +3,8 @@
 The **engine core of [btinfra](../btinfra)**, without its strategies or its
 research tooling: a modular, **event-driven** backtester for the SuperTrader
 projects. Price data comes from the **liveohlc API**, which serves stocks,
-indices, and equal-weight synthetic indices off the shared `kitedataloader`
-store.
+indices, and equal-weight synthetic indices off livedf's store
+(`databases/livedf/ready`).
 
 The Python package is still named `btinfra`, so `import btinfra as bt` works as
 it did there. Each repo has its own `venv/`, so the two never collide.
@@ -26,6 +26,9 @@ it did there. Each repo has its own `venv/`, so the two never collide.
 > second holdout to catch it. Use `phase_window("tune")` rather than typing dates.
 
 > **New here?**
+> - [BENCHMARK.md](BENCHMARK.md): **the one result this repo has**, the
+>   `tp_zone_long` tune-phase run every future study is measured against. No
+>   older result exists to cite.
 > - [WALKTHROUGH.md](WALKTHROUGH.md): a guided tour of the code, one piece at a
 >   time, with runnable examples.
 > - [ARCHITECTURE.md](ARCHITECTURE.md): the reference map, covering data flow,
@@ -93,8 +96,9 @@ python3 -m venv venv
 Strategies live in the top-level [`strategies/`](strategies/) package, outside the
 engine. Importing it registers them; it isn't installed into the venv, so the
 scripts put the repo root on `sys.path` first. One ships today:
-[`tp_zone_long`](strategies/tp_zone_long/README.md), long RELIANCE hourly turning
-points (from the turningpoint repo) at their daily/weekly demand zone. Run any
+[`tp_zone_long`](strategies/tp_zone_long/README.md), long hourly turning points
+(from the turningpoint repo) at their daily/weekly demand zone, run per stock
+across the point-in-time Nifty 50; its result is [BENCHMARK.md](BENCHMARK.md). Run any
 registered strategy from a JSON `RunConfig`:
 
 ```bash
@@ -173,7 +177,7 @@ btinfra/
     factory.py         make_source("api" | "local" | "kite")
     calendar.py        NSE trading-day calendar (via API /tradable-days)
     universe.py        index constituents (via API /constituents)
-    sample50.py        THE backtest universe: the locked, bias-controlled 50
+    cohorts.py         THE backtest universe: the point-in-time Nifty 50 (annual March cohorts)
     features.py        FeatureAPI: external as-of feature reads (ctx.feature)
     http.py            get_json: shared retrying GET for both services
   engine/              Panel + event-driven loop + result
@@ -186,9 +190,11 @@ strategies/            the strategies (imported by scripts, not installed)
   tp_zone_long/        turningpoint swing lows at daily/weekly DZs (README = spec)
 configs/               JSON RunConfigs, one per backtest
 scripts/
-  sanity_checks.py     engine vs the market on sample50 (see SANITY_CHECKS.md)
+  sanity_checks.py     engine vs the market on the cohort universe (see SANITY_CHECKS.md)
   run_backtest.py      run a config, print and save the report
   run_batch.py         run a config across several stocks: per-stock table + pooled splits
+  universe_gate.py     the point-in-time entry gate both runners share
+  build_tune_batch.py  build every cohort stock's signal files, each from its own start
   compare_batches.py   baseline vs variant batch, split by date and stock group
   batch_equity.py      a batch's per-stock accounts as one equity curve + metrics
   build_turning_points.sh  build turningpoint's signal files for tp_zone_long, per stock
@@ -238,14 +244,16 @@ Point it at a service with `RunConfig(..., feature_base_url="http://127.0.0.1:87
   not total return. (`<kitedataloader>/SCHEMA.md` still says "no corporate-action
   adjustments"; that wording is stale.)
 - Index constituents (`/constituents`) are a **current** snapshot, not
-  point-in-time, so long universe backtests carry survivorship bias.
+  point-in-time. Don't use them as a backtest universe: that is what
+  `btinfra.data.cohorts` is for.
 - A few symbols (e.g. COALINDIA, ONGC) carry stray intraday timestamps on some
   *day* bars; `ApiSource` and `LocalParquetSource` normalize day bars to
   midnight.
 - Long/short is supported in the accounting, but there is no margin/borrow
   modelling: a 100% target is sized at the decision close and filled at the next
   open, so it arrives as `1 + the overnight gap` and cash funds the rest
-  (measured: −3.2% of capital at worst). Shorts are never closed out.
+  (on the cohort universe, 60-minute, tune phase: −₹1,790 on ₹10L at worst).
+  Shorts are never closed out.
   [SANITY_CHECKS.md](SANITY_CHECKS.md) quantifies both.
 - `KiteSource` is stubbed and needs wiring to the keychain token before use.
 

@@ -5,11 +5,38 @@ them side by side plus the trades of all of them pooled.
     ./venv/bin/python scripts/run_batch.py configs/tp_zone_long_reliance_60m.json \\
         --symbols RELIANCE HDFCBANK ICICIBANK INFY TCS
 
-Each stock gets the base config with its own `symbols`, `strategy_params.symbol`
-and signal file. The signal path is the base config's with its symbol swapped
-(`unified_RELIANCE_…` -> `unified_TCS_…`), or `--signals-template` with a
-`{symbol}` placeholder. `--set key=value` overrides a config field for every run,
-as in run_backtest.py.
+Each stock gets the base config with its own `symbols`, `strategy_params.symbol`,
+signal file and run window.
+
+**The signal file is found by glob**, `unified_<symbol>_<interval>_*.parquet` in
+the base config's signal directory, and a symbol matching zero or several files
+is an error that names them. Signal files do not share one date range: a stock
+listed inside the window starts at its own date, so swapping the symbol into one
+path (the old behaviour) cannot address them. `--signals-template` with a
+`{symbol}` placeholder still overrides, for picking a range deliberately.
+
+**Each stock's window is clamped to what its signal file covers**, so a run asked
+for 2015-2022 gives a late lister only the years it has rather than failing. The
+per-stock table reports each window; stocks with different windows saw different
+markets, so read the equity columns across rows with that in mind.
+
+**The universe is point-in-time by default** (`--universe cohorts`): each stock
+may only be ENTERED while it was actually in the Nifty 50, from
+`btinfra.data.cohorts`. Without this a batch trades every signal in its file, so
+a stock that left the index in 2020 keeps trading to the end of the run and the
+backtest stops being a large-cap backtest — the whole point of the cohorts file.
+Two things follow:
+
+  - a stock's window starts at its first eligible bar, and its end is padded
+    past its last one by `_exit_tail`, because a lot open at the boundary runs
+    to its own stop, target or time stop (decided 2026-12-05) and needs bars to
+    do it in. The pad never crosses the run's own end, so a tune run cannot
+    reach into the holdout for them;
+  - signals outside the windows are reported as `not_in_universe` (the
+    `off_univ` column), never dropped quietly.
+
+`--universe none` turns the gate off for a deliberate single-symbol run; a batch
+over the cohorts should not use it.
 
 Each stock is a separate account (its own initial capital), so the per-stock
 equity numbers are not a portfolio. The pooled section weighs every trade
@@ -35,6 +62,7 @@ import pandas as pd  # noqa: E402
 
 import btinfra as bt  # noqa: E402
 import strategies  # noqa: E402,F401  (registers the repo's strategies)
+import universe_gate as ug  # noqa: E402  (scripts/universe_gate.py)
 from btinfra.config import RESULTS_ROOT  # noqa: E402
 from btinfra.metrics import trade_breakdown, trade_metrics  # noqa: E402
 from run_backtest import _num, _parse_set, _pct, _table, build_report  # noqa: E402
@@ -42,15 +70,53 @@ from run_backtest import _num, _parse_set, _pct, _table, build_report  # noqa: E
 MOVE_CATS = ["XS", "S", "M", "L", "XL"]
 
 
-def _signals_template(base: dict, override: str | None) -> str:
+def _signals_for(base: dict, override: str | None, symbol: str) -> Path:
+    """The one signal file for `symbol`, or an error that says what it found.
+
+    Globbing rather than swapping the symbol into a fixed path, because the files
+    no longer share a date range. Several matches is a refusal, not a choice:
+    silently picking among ranges is how a result nobody can reproduce gets made.
+    """
     if override:
-        return override
-    sp = base.get("strategy_params", {})
-    path, sym = sp.get("signals"), sp.get("symbol") or (base.get("symbols") or [None])[0]
-    if not path or not sym or f"unified_{sym}_" not in Path(path).name:
-        raise SystemExit("can't derive the signal path per stock; pass --signals-template")
-    p = Path(path)
-    return str(p.with_name(p.name.replace(f"unified_{sym}_", "unified_{symbol}_", 1)))
+        cand = Path(override.format(symbol=symbol))
+        hits = sorted(cand.parent.glob(cand.name)) if "*" in cand.name else (
+            [cand] if cand.exists() else [])
+    else:
+        sp = base.get("signals_dir") or base.get("strategy_params", {}).get("signals")
+        if not sp:
+            raise SystemExit("no signal path in the config; pass --signals-template")
+        folder = Path(sp)
+        folder = folder if folder.is_dir() else folder.parent
+        interval = base.get("interval", "60minute")
+        hits = sorted(folder.glob(f"unified_{symbol}_{interval}_*.parquet"))
+
+    if not hits:
+        where = override or f"{folder}/unified_{symbol}_{interval}_*.parquet"
+        raise SystemExit(f"{symbol}: no signal file at {where}")
+    if len(hits) > 1:
+        names = "\n  ".join(h.name for h in hits)
+        raise SystemExit(
+            f"{symbol}: {len(hits)} signal files match, so which range to use is "
+            f"ambiguous — archive the ones you do not want, or pass "
+            f"--signals-template:\n  {names}")
+    return hits[0]
+
+
+def _window(path: Path, start, end) -> tuple[str, str]:
+    """The run window for this stock: the asked-for one, clipped to the file.
+
+    `signals.load_signals` refuses a file that does not cover the run's range, so
+    a batch over one wide range would fail on every stock that lists late. The
+    file's own `from_date`/`to_date` attrs are what that check reads.
+    """
+    attrs = pd.read_parquet(path, columns=["side"]).attrs
+    f_from, f_to = pd.Timestamp(attrs["from_date"]), pd.Timestamp(attrs["to_date"])
+    lo = max(pd.Timestamp(start), f_from)
+    hi = min(pd.Timestamp(end), f_to)
+    if lo >= hi:
+        raise SystemExit(f"{path.name} covers {f_from.date()}..{f_to.date()}, which "
+                         f"does not overlap the run's {start}..{end}")
+    return str(lo), str(hi)
 
 
 def _on_map(lots: pd.DataFrame, m: str) -> pd.DataFrame:
@@ -89,27 +155,65 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", help="batch name (default: the strategy name)")
     p.add_argument("--signals-template", help="signal file path with a {symbol} placeholder")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("--universe", default="cohorts", choices=["cohorts", "none"],
+                   help="cohorts (default): enter a stock only while it was in "
+                        "the Nifty 50. none: trade every signal in the file")
     p.add_argument("--no-persist", action="store_true")
     a = p.parse_args(argv)
 
     base = _parse_set(a.set, json.loads(a.config.read_text()))
-    template = _signals_template(base, a.signals_template)
     batch = a.name or base["strategy"]
     out_dir = None
     if not a.no_persist:
         out_dir = RESULTS_ROOT / f"{batch}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Resolve every stock's file and window before running any of them: an
+    # ambiguous or missing file should stop the batch now, not an hour in.
+    gated = a.universe == "cohorts"
+    if gated and not ug.accepts_windows(base["strategy"]):
+        raise SystemExit(
+            f"strategy '{base['strategy']}' takes no entry_windows, so it cannot be "
+            f"gated to the point-in-time universe. Pass --universe none to run it "
+            f"ungated, knowing every signal in each file will be traded.")
+    tail = ug.tail_for(base) if gated else pd.Timedelta(0)
+    entry_windows, off_universe = (ug.plan(a.symbols, base["start"], base["end"])
+                                   if gated else ({}, {}))
+    if gated:
+        print(f"universe: point-in-time Nifty 50, entries gated to membership; "
+              f"open lots run {tail.days} calendar days past it to finish")
+        for sym, why in off_universe.items():
+            print(f"    skipping {sym}: {why}")
+
+    plan: dict[str, tuple[Path, str, str]] = {}
+    for sym in a.symbols:
+        if sym in off_universe:
+            continue
+        sig = _signals_for(base, a.signals_template, sym)
+        lo_asked, hi_asked = base["start"], base["end"]
+        if gated:
+            lo_asked, hi_asked = ug.clip(lo_asked, hi_asked, entry_windows[sym], tail)
+        lo, hi = _window(sig, lo_asked, hi_asked)
+        plan[sym] = (sig, lo, hi)
+    if not plan:
+        print(f"no stock left to run; {len(off_universe)} were off-universe")
+        return 1
+    spans = {(lo, hi) for _, lo, hi in plan.values()}
+    print(f"{len(plan)} stocks, {len(spans)} distinct window(s)")
+
     rows, all_lots, failed = [], [], {}
     for sym in a.symbols:
+        sig, lo, hi = plan[sym]
         cfg = copy.deepcopy(base)
-        cfg.update(name=sym, symbols=[sym], universe=None)
+        cfg.update(name=sym, symbols=[sym], universe=None, start=lo, end=hi)
         cfg["strategy_params"] = {**cfg.get("strategy_params", {}), "symbol": sym,
-                                  "signals": template.format(symbol=sym)}
+                                  "signals": str(sig)}
+        if gated:
+            cfg["strategy_params"]["entry_windows"] = [list(w) for w in entry_windows[sym]]
         cfg["persist"] = out_dir is not None
         if out_dir is not None:
             cfg["results_dir"] = str(out_dir)
-        print(f"--- {sym}", flush=True)
+        print(f"--- {sym}  {lo[:10]} -> {hi[:10]}  {sig.name}", flush=True)
         try:
             res = bt.run(bt.RunConfig(**cfg))
         except Exception as e:  # noqa: BLE001 — report and carry on with the rest
@@ -121,12 +225,16 @@ def main(argv: list[str] | None = None) -> int:
         if res.out_dir:
             (res.out_dir / "report.txt").write_text(report + "\n")
         lots = res.extras["lots"].assign(symbol=sym)
-        sig = res.extras["signals"]
         tm = trade_metrics(lots)
         m, bh = res.metrics, extra.get("buy_and_hold", {})
+        skips = res.extras["signals"]["skip_reason"]
         rows.append({
-            "symbol": sym, "signals": len(sig), "lots": tm["n_trades"],
-            "skipped": int(sig["skip_reason"].notna().sum()),
+            "symbol": sym, "from": lo[:10], "to": hi[:10],
+            "spells": len(entry_windows.get(sym, ())) or None,
+            "off_univ": int(skips.eq("not_in_universe").sum()) if gated else None,
+            "years": round((pd.Timestamp(hi) - pd.Timestamp(lo)).days / 365.25, 2),
+            "signals": len(res.extras["signals"]), "lots": tm["n_trades"],
+            "skipped": int(skips.notna().sum()),
             "win_rate": tm.get("win_rate"), "avg_r_gross": tm.get("avg_r_gross"),
             "avg_r_net": tm.get("avg_r_net"), "total_r_net": tm.get("total_r_net"),
             "profit_factor": tm.get("profit_factor"),
@@ -154,12 +262,31 @@ def main(argv: list[str] | None = None) -> int:
         view[c] = view[c].map(lambda v, nd=nd: _num(v, nd))
 
     cfg_note = base.get("strategy_params", {})
+    # The range actually run, never the one asked for: with the universe gate on
+    # the two differ, and a report header is the first thing a reader believes.
+    ran = f"{per_stock['from'].min()} -> {per_stock['to'].max()}"
+    windows = (ran if len(spans) == 1
+               else f"{ran}, {len(spans)} distinct per-stock windows")
     out = [
-        f"=== batch {batch}: {len(rows)} stocks, {base['interval']}, "
-        f"{base['start']} -> {base['end']} ===",
+        f"=== batch {batch}: {len(rows)} stocks, {base['interval']}, {windows} ===",
         f"zone_filters: {cfg_note.get('zone_filters') or 'none'}   rrr {cfg_note.get('rrr')}   "
         f"risk {cfg_note.get('risk_per_trade')}   time stop {cfg_note.get('time_stop_bars')} bars",
+        ("universe: point-in-time Nifty 50 (btinfra.data.cohorts). Entries only "
+         "while a stock was in the index; a lot open when it left ran on to its "
+         f"own stop, target or time stop, within {tail.days} calendar days. "
+         "Each stock's window (from/to) is already trimmed to its membership "
+         "plus that tail, so off_univ counts only the signals left inside the "
+         "window that membership still refused — the gap years of a stock that "
+         "rejoined, and the tail. Everything earlier or later is out by the "
+         "window itself."
+         if gated else
+         "universe: NOT gated (--universe none) — every signal in each file was "
+         "tradable, including bars when the stock was outside the Nifty 50"),
+        *([f"off-universe, not run: {', '.join(sorted(off_universe))}"]
+          if off_universe else []),
         "each stock is its own account; equity columns are per stock, not a portfolio",
+        *(["stocks cover different windows (see from/to): equity columns are not "
+           "comparable across rows"] if len(spans) > 1 else []),
         "\n--- per stock ---", view.to_string(),
         "\n--- all trades pooled (each trade weighs the same) ---",
         f"trades        : {ptm['n_trades']}",

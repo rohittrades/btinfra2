@@ -46,7 +46,9 @@ def main() -> None:
     loc = LocalParquetSource()
 
     hr("1. API bars == parquet bars (RELIANCE)")
-    for interval in ("day", "5minute"):
+    # 60minute, not 5minute: the 2026-12-04 store rebuild refetched at maximal
+    # range and no longer holds 5minute at all (see nse_universe/TODO).
+    for interval in ("day", "60minute"):
         a = api.get("RELIANCE", interval, START, END)
         b = loc.get("RELIANCE", interval, START, END)
         ok, diff = same_frame(a, b)

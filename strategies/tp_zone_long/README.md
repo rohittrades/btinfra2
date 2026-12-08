@@ -17,8 +17,31 @@ Registered as `tp_zone_long`. Config: [`configs/tp_zone_long_reliance_60m.json`]
 |---|---|
 | symbol | RELIANCE (one symbol per run; `symbol` param) |
 | bars | `60minute`, liveohlc via `ApiSource` |
-| period | 2019-03-12 → 2026-05-29 15:30, the range the signal files cover |
+| period | 2015-02-02 → 2022-12-31 15:30 — the **tune** phase, the range the
+  signal files cover. The last three years are a holdout (`btinfra/config.py`) |
 | product | delivery (lots are held across sessions) |
+| universe | the **point-in-time Nifty 50** (`entry_windows`, below) |
+
+### The universe gate
+
+A stock may only be **entered** on a bar when it was actually in the Nifty 50
+that year, from `databases/nse_universe/lists/nifty50_cohorts.csv` via
+`btinfra.data.cohorts`. Without this a run keeps trading a name years after it
+left the index, so what began as a large-cap backtest quietly becomes a
+midcap one — the drift the cohorts file exists to remove.
+
+**Entries are gated; exits are not** (decided 2026-12-05). A lot still open when
+its stock leaves the index at the March review runs on to its own stop, target
+or time stop. Squaring off at the review would be an exit these rules never
+asked for, and `time_stop_bars` bounds how long such a lot can live. So a
+runner pads the end of the window past the last eligible bar — 31 calendar days
+at `60minute` and 105 bars — and never past the phase end, so a tune run cannot
+reach into the holdout to finish them.
+
+Both runners apply it (`scripts/universe_gate.py`), `--universe none` turns it
+off, and a signal refused by it is reported as `not_in_universe` rather than
+dropped. Membership can have gaps: VEDL was in for 2015, out for 2016–17, back
+for 2018–20, which is why `entry_windows` is a list of spells and not one range.
 
 ## Data inputs
 
@@ -27,7 +50,7 @@ They live in the shared store, `databases/turning_points/`:
 
 | file | what this strategy reads from it |
 |---|---|
-| `unified_RELIANCE_60minute_<from>_<to>.parquet` | each turning point: `side`, `tp_type`, `extreme_ts`, `decision_ts`, `price`, `decision_close`, `atr`, `move`, `day_atr_28`, and the rank-1 own-side zone's `atr_move_cat` (plus any field a zone filter names) |
+| `unified_RELIANCE_60minute_2015-02-02_2022-12-31.parquet` | each turning point: `side`, `tp_type`, `extreme_ts`, `decision_ts`, `price`, `decision_close`, `atr`, `move`, `day_atr_28`, and the rank-1 own-side zone's `atr_move_cat` (plus any field a zone filter names) |
 | `position_RELIANCE_…parquet` | `zone_day_dz_rank1_offset_class`, the position class against the daily DZ |
 | `position_week_RELIANCE_…parquet` | `zone_week_dz_rank1_offset_class`, the same against the weekly DZ |
 
@@ -60,6 +83,14 @@ table and all trades pooled (including a stock × daily-zone move size table):
 ```bash
 ./venv/bin/python scripts/run_batch.py configs/tp_zone_long_reliance_60m.json --symbols RELIANCE TCS INFY
 ```
+
+Each stock's signal file is found by glob, `unified_<symbol>_<interval>_*.parquet`
+in the config's signal directory, and **its window is clipped to what that file
+covers** — the files do not share one date range, because a stock listed inside
+the window starts at its own date. Two files matching one symbol is an error that
+names them rather than a silent choice. The per-stock table reports each window;
+stocks with different windows saw different markets, so the equity columns are
+not comparable across rows.
 
 ## Entry
 
@@ -130,6 +161,7 @@ Checked on every bar after entry, in this order:
 | `classes` | `["in_band", "through_band"]` | position classes that qualify |
 | `tp_types` | `["standard", "extended"]` | |
 | `zone_filters` | `{}` | see above |
+| `entry_windows` | `None` | spells the stock may be entered in, `[[from, to], ...]`. `None` trades every signal in the file; the runners fill it from the cohorts |
 | `stop_depth_datr` | 0.25 | stop distance past the extreme, in daily ATR |
 | `rrr` | 2.5 | target in multiples of R |
 | `risk_per_trade` | 0.01 | fraction of equity at risk per lot |
@@ -152,25 +184,22 @@ Checked on every bar after entry, in this order:
 - **Exits:** stops and targets are levels set at entry. They fill on the bar
   that trades through them, at the level, or at the open on a gap. The engine
   refuses a fill price outside the bar's low–high range.
-- **Costs:** delivery charges are about 0.11R per lot (median), so gross and
-  net differ noticeably.
+- **Costs:** delivery charges average 0.087R per lot (median 0.083R) in the
+  benchmark, 4.3× its net edge, so gross and net differ a lot. No slippage is
+  modelled (`slippage_bps` 0).
 - **Cash:** when the gross cap binds, buy-side charges can take cash slightly
-  below zero (−₹412 at worst on ₹10L in the baseline run). There's no margin
-  model.
-- **Time stop:** the 105 bars are counted on the panel. RELIANCE has 13
-  off-hours hourly bars over 2016–2026 (special sessions); they count, as they
+  below zero. In the benchmark, 48 of 67 stocks dipped below zero at some
+  point, worst −₹724 on ₹10L (WIPRO). There's no margin model.
+- **Time stop:** the 105 bars are counted on the panel. RELIANCE has 12
+  off-hours hourly bars over 2015–2022 (special sessions); they count, as they
   do in turningpoint's forward window.
 
 ## Caveats
 
-- **Small sample:** 91 signals over seven years (83 lots in the baseline).
-  Splits by year, map, type or zone size hold a handful of trades each. No
-  confidence intervals are computed for now.
+- **The result is [BENCHMARK.md](../../BENCHMARK.md)**, the only one there is:
+  4,767 trades on 67 stocks, +0.0199R net (t = +0.88), not distinguishable from
+  random entry after costs. One stock alone is about 100 lots (RELIANCE: 104
+  signals, 100 lots), so a per-stock result means little. Splits by year, map,
+  type or zone size are at noise level (BENCHMARK.md §10).
 - **Thresholds:** a filter chosen by looking at results is fitted to them. Check it
   on stocks or years it wasn't chosen from, with `scripts/compare_batches.py`.
-  Dropping daily `XS` zones, tried 2026-11-30 on 47 stocks, didn't hold up. The
-  idea came from the first 11 stocks, but on the 32 new non-E2 stocks the XS trades
-  made money. In 2019–22 they made money too. A year-by-year walk-forward never
-  drops them, and their yearly sign flips. With daily zones only
-  (`"maps": ["day"]`) the conclusion is the same, though the XS trades lost money
-  in each of 2024, 2025 and 2026 so far.
