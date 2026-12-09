@@ -5,8 +5,7 @@
     "signals": "/Users/rohitchaudhary/SuperTrader/databases/turning_points/unified_RELIANCE_60minute_2015-02-02_2022-12-31.parquet",
     "symbol": "RELIANCE",
     "maps": [
-      "day",
-      "week"
+      "day"
     ],
     "classes": [
       "in_band",

@@ -12,12 +12,14 @@ placed on the **daily** demand-zone map only (no weekly map)?
 ## 1. What changes and what stays
 
 Only the turning-point interval and the zone maps change. Everything else is the
-benchmark, so a difference can be put down to those two.
+benchmark, so a difference can be put down to those two. **Since 2026-12-09 the
+benchmark is daily-only too** (BENCHMARK.md §13), so the zone maps now match and
+the interval is the one difference left.
 
 | | benchmark | this study |
 |---|---|---|
 | turning-point bars | 60minute (Kite download) | **15minute, derived from 5minute** |
-| zone maps | day + week | **day only** |
+| zone maps | day only (was day + week until 2026-12-09) | day only |
 | detection params | window 4, drop_nhbrse 4, ATR 15, band 1.6–3.0, extend 1 | **the same** (D2) |
 | time stop | 105 bars = 15 sessions | **375 bars = 15 sessions** (D3) |
 | classes / tp_types | in_band + through_band / standard + extended | same |
@@ -34,8 +36,9 @@ The switch between the two is the config file:
 | config | `configs/tp_zone_long_reliance_60m.json` | `configs/tp_zone_long_15m_day.json` |
 | signal folder | `databases/turning_points/` | `databases/turning_points_15m_day/` |
 
-The 15m config is the benchmark's with five fields changed: `name`, `interval`,
-`maps`, `time_stop_bars` and the `signals` folder. One strategy serves both; the
+The 15m config is the benchmark's with four fields changed: `name`, `interval`,
+`time_stop_bars` and the `signals` folder (`maps` was a fifth until the
+benchmark went daily-only on 2026-12-09). One strategy serves both; the
 build and the backtest read the same config.
 
 ## 2. How each piece was solved

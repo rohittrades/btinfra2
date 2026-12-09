@@ -3,7 +3,9 @@
 Long a **turning point** (a qualified swing low, from the turningpoint repo) that
 sits **in** or **through** its daily or weekly **demand zone**, with a stop where
 the swing low *gives way*, a 2.5R target and a 15-session time stop. Each signal
-is its own lot; a new signal while one is open adds a lot.
+is its own lot; a new signal while one is open adds a lot. **The benchmark uses
+the daily zone only** (`maps: ["day"]` in its config, since 2026-12-09); the
+weekly map stays available as a parameter.
 
 Registered as `tp_zone_long`. Config: [`configs/tp_zone_long_reliance_60m.json`](../../configs/tp_zone_long_reliance_60m.json).
 
@@ -184,12 +186,12 @@ Checked on every bar after entry, in this order:
 - **Exits:** stops and targets are levels set at entry. They fill on the bar
   that trades through them, at the level, or at the open on a gap. The engine
   refuses a fill price outside the bar's low–high range.
-- **Costs:** delivery charges average 0.087R per lot (median 0.083R) in the
+- **Costs:** delivery charges average 0.087R per lot (median 0.084R) in the
   benchmark, 4.3× its net edge, so gross and net differ a lot. No slippage is
   modelled (`slippage_bps` 0).
 - **Cash:** when the gross cap binds, buy-side charges can take cash slightly
-  below zero. In the benchmark, 48 of 67 stocks dipped below zero at some
-  point, worst −₹724 on ₹10L (WIPRO). There's no margin model.
+  below zero. In the benchmark, 41 of 67 stocks dipped below zero at some
+  point, worst −₹1,057 on ₹10L (ASIANPAINT). There's no margin model.
 - **Time stop:** the 105 bars are counted on the panel. RELIANCE has 12
   off-hours hourly bars over 2015–2022 (special sessions); they count, as they
   do in turningpoint's forward window.
@@ -197,9 +199,9 @@ Checked on every bar after entry, in this order:
 ## Caveats
 
 - **The result is [BENCHMARK.md](../../BENCHMARK.md)**, the only one there is:
-  4,767 trades on 67 stocks, +0.0199R net (t = +0.88), not distinguishable from
-  random entry after costs. One stock alone is about 100 lots (RELIANCE: 104
-  signals, 100 lots), so a per-stock result means little. Splits by year, map,
-  type or zone size are at noise level (BENCHMARK.md §10).
+  3,858 trades on 67 stocks, daily zones only, +0.0201R net (t = +0.79), not
+  distinguishable from random entry after costs. One stock alone is about 90
+  lots (RELIANCE: 93 signals, 89 lots), so a per-stock result means little.
+  Splits by class, type or zone size are at noise level (BENCHMARK.md §10).
 - **Thresholds:** a filter chosen by looking at results is fitted to them. Check it
   on stocks or years it wasn't chosen from, with `scripts/compare_batches.py`.

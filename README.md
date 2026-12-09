@@ -98,7 +98,8 @@ engine. Importing it registers them; it isn't installed into the venv, so the
 scripts put the repo root on `sys.path` first. One ships today:
 [`tp_zone_long`](strategies/tp_zone_long/README.md), long hourly turning points
 (from the turningpoint repo) at their daily/weekly demand zone, run per stock
-across the point-in-time Nifty 50; its result is [BENCHMARK.md](BENCHMARK.md). Run any
+across the point-in-time Nifty 50; its result, on the daily zone only, is
+[BENCHMARK.md](BENCHMARK.md). Run any
 registered strategy from a JSON `RunConfig`:
 
 ```bash

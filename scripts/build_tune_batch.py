@@ -24,8 +24,9 @@ build and the backtest.
     caffeinate -i ./venv/bin/python scripts/build_tune_batch.py \
         --config configs/tp_zone_long_15m_day.json --since 2018-01-01
 
-Without `--config` it builds the benchmark's variant: 60minute, day + week,
-into `databases/turning_points/`. `--since` starts no stock before that date,
+Without `--config` it builds the benchmark's signal files: 60minute, day + week,
+into `databases/turning_points/` (since 2026-12-09 the benchmark reads only the
+day map; the week files are built as before so the files stay as measured). `--since` starts no stock before that date,
 for a tune window shorter than the phase; the date goes into the file names.
 """
 
