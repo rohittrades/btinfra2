@@ -155,6 +155,7 @@ class TpZoneLong(Strategy):
                 start=timeline[0], end=timeline[-1], maps=self.maps,
                 classes=self.classes, tp_types=self.tp_types,
                 zone_filters=self.zone_filters,
+                interval=getattr(panel, "interval", None),
             )
         missing = [c for c in SIGNAL_COLUMNS if c not in sig.columns]
         if missing:

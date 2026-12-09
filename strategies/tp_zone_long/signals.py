@@ -85,6 +85,7 @@ def load_signals(
     classes: Iterable[str] = DEFAULT_CLASSES,
     tp_types: Iterable[str] = DEFAULT_TP_TYPES,
     zone_filters: Mapping[str, Mapping[str, Iterable]] | None = None,
+    interval: str | None = None,
 ) -> pd.DataFrame:
     """The qualifying turning points in `unified_path`, as a signal table.
 
@@ -98,7 +99,8 @@ def load_signals(
     ``{"day": {"atr_move_cat": ["M", "L", "XL"]}}``. A map with no entry is not
     filtered.
 
-    Raises if the files are for another symbol, don't cover ``[start, end]``,
+    Raises if the files are for another symbol or (when `interval` is given)
+    another bar interval, don't cover ``[start, end]``,
     lack a needed column (e.g. an old file without `tp_type`), or if a position
     file doesn't match its unified file turning point for turning point.
     """
@@ -121,6 +123,13 @@ def load_signals(
     # The file must be the run's symbol and cover the run's range.
     if attrs.get("symbol") != symbol:
         raise ValueError(f"{unified_path.name} is for {attrs.get('symbol')!r}, not {symbol!r}")
+    # 60minute and 15minute variants share this strategy; a config that switches
+    # the run's interval but still points at the other variant's signal folder
+    # must fail here, by name, not later as a decision_close mismatch.
+    if interval is not None and attrs.get("interval") != interval:
+        raise ValueError(f"{unified_path.name} holds {attrs.get('interval')!r} turning "
+                         f"points but the run is on {interval!r} bars; point the "
+                         f"config's signals at that interval's folder")
     f_from, f_to = pd.Timestamp(attrs["from_date"]), pd.Timestamp(attrs["to_date"])
     if f_from > pd.Timestamp(start) or f_to < pd.Timestamp(end):
         raise ValueError(

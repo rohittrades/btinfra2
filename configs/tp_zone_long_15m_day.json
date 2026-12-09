@@ -1,0 +1,34 @@
+{
+  "name": "tp_zone_long_15m_day",
+  "strategy": "tp_zone_long",
+  "strategy_params": {
+    "signals": "/Users/rohitchaudhary/SuperTrader/databases/turning_points_15m_day/unified_RELIANCE_15minute_2015-04-01_2022-12-31.parquet",
+    "symbol": "RELIANCE",
+    "maps": [
+      "day"
+    ],
+    "classes": [
+      "in_band",
+      "through_band"
+    ],
+    "tp_types": [
+      "standard",
+      "extended"
+    ],
+    "zone_filters": {},
+    "stop_depth_datr": 0.25,
+    "rrr": 2.5,
+    "risk_per_trade": 0.01,
+    "max_gross": 1.0,
+    "time_stop_bars": 375
+  },
+  "symbols": [
+    "RELIANCE"
+  ],
+  "interval": "15minute",
+  "start": "2015-02-02",
+  "end": "2022-12-31T15:30:00",
+  "initial_capital": 1000000.0,
+  "product": "delivery",
+  "slippage_bps": 0.0
+}

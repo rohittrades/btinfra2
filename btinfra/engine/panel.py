@@ -30,6 +30,9 @@ class Panel:
     lows: pd.DataFrame
     closes: pd.DataFrame
     volumes: pd.DataFrame
+    #: The bar interval the panel was built at (`build` sets it). None for a
+    #: panel assembled by hand, e.g. from synthetic bars in a smoke test.
+    interval: str | None = None
 
     @property
     def n_bars(self) -> int:
@@ -92,4 +95,5 @@ class Panel:
             lows=wide("low"),
             closes=wide("close"),
             volumes=wide("volume"),
+            interval=interval,
         )
