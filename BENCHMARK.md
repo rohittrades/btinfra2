@@ -269,3 +269,93 @@ changed is the count: 4,767 → 3,858 trades, so t fell from +0.88 to +0.79 and
 the gap over random entry from z = +1.82 to +1.65. The removed trades lost
 before 2019 (487 trades, −0.067R) and won from 2019 on (427, +0.121R); that is
 the year effect of §7, not a property of the weekly map.
+
+## 14. One ₹60L account, 15 positions (portfolio simulation)
+
+Measured 2026-12-11. The sections above give every stock its own ₹10L. Here
+the same trades share **one account of ₹60L**, split into **15 equal
+positions** (the user's choice; the 1%-risk sizing is not used). Run:
+`results/tp_zone_portfolio_60l_20261211_155722/` (`report.txt` there).
+
+**What changes, and what doesn't.** Strategy `tp_zone_portfolio`
+(`strategies/tp_zone_long/portfolio.py`), config
+`configs/tp_zone_portfolio_60l.json`, runner `scripts/run_portfolio.py`. The
+entry, stop, target, time stop, exit order, signal files, cohort gate, charges
+and phase are the benchmark's. Only the money is shared:
+
+- a new trade gets **1/15 of the account's value** at its decision close (sizes
+  grow and shrink with the account), and at most 15 trades are open at once. A
+  second signal in a stock already held takes its own position;
+- **no free position → the signal is skipped** (`no_slot`);
+- every exit on a bar is taken before any entry, so a freed position can be
+  reused on that close. When more stocks signal on one bar than there are free
+  positions, they are taken in a random order fixed by a seed (0 here);
+- the account never borrows: a trade needs its cost plus a 0.2% charges reserve
+  in cash, and is cut to fit when gains elsewhere leave less cash than 1/15 of
+  the account (187 trades). Lowest cash in the run: ₹211.
+
+**Checked against this benchmark.** With positions that never run out (₹60 Cr
+split 1,500 ways, `results/check_portfolio_uncapped_20261211_155647/`), the
+portfolio takes **3,928 trades: all 3,858 benchmark trades, identical in
+entry, stop, target, exit time, exit price, exit reason and bars held, plus
+exactly the 70 signals the benchmark's per-stock gross cap skipped.** So the
+only difference in the real run is which signals find a free position.
+`scripts/smoke/smoke_tp_zone_portfolio.py` covers the new rules on synthetic
+bars.
+
+| 2015-02-02 → 2022-12-30 | portfolio | Nifty 50 |
+|---|---|---|
+| ₹60L became | **₹73.1L** | ₹123.5L |
+| total return | +21.9% | +105.8% |
+| CAGR | **+2.5%** | +9.6% |
+| ann. vol | 13.0% | 17.5% |
+| Sharpe | 0.26 | 0.62 |
+| max drawdown | **−38.0%** (peak 2018-01-23, trough 2020-03-23, back 2021-09-15) | −38.4% |
+
+The Nifty 50 here is the price index: no dividends and no costs, so it is
+kinder to the strategy than a total-return index would be. The portfolio's idle
+cash earns nothing (on average 64% of the account is invested).
+
+**Charges are most of the story.** Gross P&L ₹42.9L, charges ₹29.8L (0.22% of
+each position a round trip), net ₹13.1L: charges took 69% of the gross.
+
+**Positions.** 9.6 of 15 in use on average; all 15 full on 15% of bars, none
+on 3%. Of 3,928 in-universe signals, 3,213 became trades (82%) and 715 found
+no free position.
+
+**The skipped signals were the worse ones.** Using their outcomes from the
+check run: taken +0.047R net (t = +1.67), skipped −0.103R (t = −1.83),
+difference t = +2.39, and the skipped ones did worse than the taken ones in 6
+of 8 years. A likely reason, not yet checked: signals that arrive while every
+position is full come in crowds, when many stocks dip together. One run and a t
+of 2.4, so treat it as a lead, not a rule.
+
+**The tie order barely matters.** Seeds 0-9: total return +20.2% to +26.3%,
+CAGR 2.35% to 2.99%, max drawdown −37.0% to −38.6%, 3,209 to 3,217 trades.
+
+| year | portfolio | Nifty 50 | trades (by entry) | avg R net |
+|---|---|---|---|---|
+| 2015 (from 2 Feb; first trade in Apr) | −8.3% | −9.7% | 305 | −0.167 |
+| 2016 | +5.6% | +3.0% | 460 | +0.089 |
+| 2017 | +21.4% | +28.7% | 385 | +0.346 |
+| 2018 | −12.2% | +3.2% | 471 | −0.149 |
+| 2019 | −7.3% | +12.0% | 401 | −0.088 |
+| 2020 | +12.5% | +14.9% | 397 | +0.175 |
+| 2021 | +14.9% | +24.1% | 377 | +0.258 |
+| 2022 | −1.5% | +4.3% | 417 | −0.081 |
+
+As in §7, 2018-19 sink it: the account fell from its Jan 2018 peak for over two
+years while the index rose. No slippage is modelled, and the 3 missing stocks
+(HDFC, CAIRN, IDFC) are still missing.
+
+```bash
+cd /Users/rohitchaudhary/SuperTrader/btinfra2 && ./venv/bin/python scripts/smoke/smoke_tp_zone_portfolio.py
+```
+
+```bash
+cd /Users/rohitchaudhary/SuperTrader/btinfra2 && ./venv/bin/python scripts/run_portfolio.py configs/tp_zone_portfolio_60l.json
+```
+
+```bash
+cd /Users/rohitchaudhary/SuperTrader/btinfra2 && ./venv/bin/python scripts/run_portfolio.py configs/tp_zone_portfolio_60l.json --name check_portfolio_uncapped --set initial_capital=600000000 --set strategy_params.n_positions=1500
+```
