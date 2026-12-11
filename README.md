@@ -199,6 +199,7 @@ scripts/
   compare_batches.py   baseline vs variant batch, split by date and stock group
   batch_equity.py      a batch's per-stock accounts as one equity curve + metrics
   trade_viewer.py      draw a batch's trades, sampled by market regime, as chart pages
+  nifty_by_outcome.py  how far the Nifty 50 moved over each trade, by its outcome
   build_turning_points.sh  build turningpoint's signal files for tp_zone_long, per stock
 scripts/smoke/
   _fixtures.py         throwaway strategies + synthetic bars for the smoke tests
