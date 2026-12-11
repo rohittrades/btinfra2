@@ -1,0 +1,430 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="freeform">
+<style>
+  .pvn { display: flex; flex-direction: column; gap: var(--cds-gap-lg); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+  .pvn-head { display: flex; flex-direction: column; gap: var(--cds-gap-sm); }
+  .pvn-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+  .pvn-sub { color: var(--color-fg-muted); margin: 0; }
+  .pvn-lead { font-size: var(--cds-font-size-heading); margin: 0; line-height: 1.4; }
+  .pvn-lead b { font-weight: var(--cds-font-weight-medium); }
+  .pvn-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); }
+  .pvn-card h2 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+  .pvn-card .pvn-note { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-sm); }
+  .pvn-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-sm); padding: 0; list-style: none; }
+  .pvn-key { display: inline-block; width: 16px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 6px; }
+  .pvn-chart { position: relative; min-height: 340px; }
+  .pvn-chart.pvn-short { min-height: 220px; }
+  .pvn-chart svg { display: block; width: 100%; overflow: visible; }
+  .pvn-chart svg:focus { outline: none; }
+  .pvn-chart svg:focus-visible { outline: 2px solid var(--cds-chart-reference); outline-offset: 2px; }
+  .pvn-chart text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-family: var(--font-anthropic-sans); }
+  .pvn-chart .pvn-end { fill: var(--color-fg); }
+  .pvn-tip { position: absolute; top: 0; left: 0; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 2; }
+  .pvn-tip-date { color: var(--cds-text-secondary); margin-bottom: 2px; }
+  .pvn-tip-row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .pvn-tip-row b { font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
+  .pvn-tip-row span:last-child { color: var(--cds-text-secondary); }
+  .pvn-fail { color: var(--color-fg-muted); margin: 0; padding: var(--cds-pad-md) 0; }
+  .pvn-scroll { overflow-x: auto; }
+  .pvn-table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-body); }
+  .pvn-table th, .pvn-table td { text-align: right; padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+  .pvn-table th:first-child, .pvn-table td:first-child { text-align: left; padding-left: 0; }
+  .pvn-table th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); font-size: var(--cds-font-size-caption); }
+  .pvn-table td { font-variant-numeric: tabular-nums; }
+  .pvn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 640px), 1fr)); gap: var(--cds-gap-lg); }
+  .pvn details { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+  .pvn details summary { cursor: pointer; }
+  .pvn details p { margin: var(--cds-gap-xs) 0 0; }
+</style>
+
+<div class="pvn">
+  <header class="pvn-head" id="summary-head">
+    <h1 class="pvn-title">tp_zone_long portfolio vs Nifty 50</h1>
+    <p class="pvn-sub">One account split into <span data-draw="n-pos" data-source="run" data-field="n_positions">—</span> equal positions, trading the stocks that were in the Nifty 50 at the time. Daily closing values.</p>
+    <p class="pvn-lead"><span data-draw="start" data-source="summary" data-field="start" data-where="series=Portfolio">—</span> put into the strategy on <span data-draw="start-date" data-source="summary" data-field="start_date" data-where="series=Portfolio">—</span> was worth <b data-draw="final-p" data-source="summary" data-field="final" data-where="series=Portfolio">—</b> on <span data-draw="end-date" data-source="summary" data-field="end_date" data-where="series=Portfolio">—</span>. The same amount in the Nifty 50 was worth <b data-draw="final-n" data-source="summary" data-field="final" data-where="series=Nifty 50">—</b>.</p>
+    <p class="pvn-sub">The portfolio's deepest fall was <span data-draw="dd-p" data-source="summary" data-field="max_drawdown" data-where="series=Portfolio">—</span>, from a high on <span data-draw="dd-p-peak" data-source="summary" data-field="dd_peak" data-where="series=Portfolio">—</span> to a low on <span data-draw="dd-p-trough" data-source="summary" data-field="dd_trough" data-where="series=Portfolio">—</span>. The index's deepest was <span data-draw="dd-n" data-source="summary" data-field="max_drawdown" data-where="series=Nifty 50">—</span>.</p>
+  </header>
+
+  <section class="pvn-card" id="value-card" data-embeddable>
+    <h2>Value of the starting amount, at each day's close</h2>
+    <ul class="pvn-legend" aria-label="Legend">
+      <li><span class="pvn-key" data-series-key="0"></span>Portfolio</li>
+      <li><span class="pvn-key" data-series-key="1"></span>Nifty 50</li>
+    </ul>
+    <div class="pvn-chart dash-skeleton" id="value-chart" data-draw="value-chart" data-source="daily"></div>
+  </section>
+
+  <section class="pvn-card" id="drawdown-card" data-embeddable>
+    <h2>Fall from the previous high</h2>
+    <ul class="pvn-legend" aria-label="Legend">
+      <li><span class="pvn-key" data-series-key="0"></span>Portfolio</li>
+      <li><span class="pvn-key" data-series-key="1"></span>Nifty 50</li>
+    </ul>
+    <div class="pvn-chart pvn-short dash-skeleton" id="drawdown-chart" data-draw="drawdown-chart" data-source="daily"></div>
+  </section>
+
+  <div class="pvn-grid">
+    <section class="pvn-card" id="stats-card" data-embeddable>
+      <h2>Over the whole period</h2>
+      <p class="pvn-note">Yearly return (CAGR) over calendar days. Deepest fall measured on daily closes.</p>
+      <div class="pvn-scroll">
+        <table class="pvn-table" data-source="summary" data-row-key="series">
+          <thead><tr>
+            <th data-field="series"></th>
+            <th data-field="final">Final value</th>
+            <th data-field="total_return">Total return</th>
+            <th data-field="cagr">CAGR</th>
+            <th data-field="max_drawdown">Deepest fall</th>
+            <th data-field="dd_trough">Low on</th>
+            <th data-field="dd_recovered">Back to the high</th>
+          </tr></thead>
+          <tbody data-draw="stats"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="pvn-card" id="years-card" data-embeddable>
+      <h2>Calendar years</h2>
+      <p class="pvn-note">Each year from the previous year's last close; the first year starts on the first day shown.</p>
+      <div class="pvn-scroll">
+        <table class="pvn-table" data-source="yearly" data-row-key="year">
+          <thead><tr>
+            <th data-field="year">Year</th>
+            <th data-field="portfolio">Portfolio</th>
+            <th data-field="nifty50">Nifty 50</th>
+            <th data-field="difference">Difference</th>
+          </tr></thead>
+          <tbody data-draw="years"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <details id="notes">
+    <summary>How these numbers were made</summary>
+    <p>Portfolio: tp_zone_long's entries and exits on the stocks that were in the Nifty 50 at the time, all trading out of one account. Each new trade gets 1/<span data-draw="n-pos" data-source="run" data-field="n_positions">—</span> of the account's value, at most <span data-draw="n-pos" data-source="run" data-field="n_positions">—</span> are open at once, and a signal with no free position is skipped. NSE <span data-draw="product" data-source="run" data-field="product">—</span> charges are paid on every trade. Slippage: <span data-draw="slippage" data-source="run" data-field="slippage_bps">—</span>. The account holds cash until its first trade, on <span data-draw="first-trade" data-source="run" data-field="first_trade">—</span>.</p>
+    <p>Nifty 50: the price index, scaled to the same starting amount on the same first day. It includes no dividends and no costs, so it slightly understates what holding the index returned.</p>
+    <p><span data-phase="tune" hidden>These are the tuning years, the dates the rules were chosen on. The holdout years after them are kept apart.</span><span data-phase="holdout" hidden>These are the holdout years, which played no part in choosing the rules.</span><span data-phase="all" hidden>These dates run through both the tuning years and the holdout.</span><span data-phase="custom" hidden>These dates match neither the tuning years nor the holdout.</span><span data-draw="phase" data-source="run" data-field="phase"></span></p>
+  </details>
+</div>
+
+<script>
+  window.pvn = (() => {
+    const parse = d3.utcParse('%Y-%m-%d');
+    const fmtDate = d3.utcFormat('%-d %b %Y');
+    const lakh = (v) => '₹' + d3.format(',.1f')(v / 1e5) + 'L';
+    const lakhTick = (v) => '₹' + d3.format(',.0f')(v / 1e5) + 'L';
+    const pct = d3.format('.1%');
+    const spct = d3.format('+.1%');
+    const SERIES = [
+      { label: 'Portfolio', value: 'portfolio', dd: 'portfolio_drawdown' },
+      { label: 'Nifty 50', value: 'nifty50', dd: 'nifty50_drawdown' },
+    ];
+    const day = (s) => (s ? fmtDate(parse(s)) : 'not yet');
+    return { parse, fmtDate, lakh, lakhTick, pct, spct, SERIES, day };
+  })();
+
+  // One file, written by btinfra/viz/portfolio.py, feeds both datasets.
+  dash.loader('daily', {
+    description: "The file's daily rows: the account and the Nifty 50 at each day's close.",
+    fn: ({ answer }) => answer.rows,
+  });
+  dash.loader('run', {
+    description: "The file's run settings, as one row.",
+    fn: ({ answer }) => [answer.run],
+  });
+
+  dash.calc('summary', {
+    inputs: ['daily'],
+    title: 'Final value, return and deepest fall',
+    description: 'For each series: its last value, last ÷ first − 1, the yearly rate over calendar days, and its deepest fall from a previous high on daily closes, with the dates of that high, the low and the return to the high.',
+    fn: (daily) => [['Portfolio', 'portfolio'], ['Nifty 50', 'nifty50']].map(([series, col]) => {
+      const first = daily[0];
+      const last = daily[daily.length - 1];
+      let peak = first;
+      let worst = 0;
+      let ddPeak = null;
+      let ddTrough = null;
+      for (const r of daily) {
+        if (r[col] > peak[col]) peak = r;
+        const dd = r[col] / peak[col] - 1;
+        if (dd < worst) { worst = dd; ddPeak = peak.date; ddTrough = r.date; }
+      }
+      const peakValue = ddPeak ? daily.find((r) => r.date === ddPeak)[col] : null;
+      const back = ddTrough ? daily.find((r) => r.date > ddTrough && r[col] >= peakValue) : null;
+      const years = (Date.parse(last.date) - Date.parse(first.date)) / 864e5 / 365.25;
+      return {
+        series,
+        start: first[col],
+        start_date: first.date,
+        final: last[col],
+        end_date: last.date,
+        total_return: last[col] / first[col] - 1,
+        cagr: Math.pow(last[col] / first[col], 1 / years) - 1,
+        max_drawdown: worst,
+        dd_peak: ddPeak,
+        dd_trough: ddTrough,
+        dd_recovered: back ? back.date : null,
+      };
+    }),
+  });
+
+  dash.calc('yearly', {
+    inputs: ['daily'],
+    title: 'Calendar-year returns',
+    description: "Each calendar year's return, from the previous year's last close (the first year from the first day), for the portfolio and the Nifty 50, and the portfolio minus the index.",
+    fn: (daily) => {
+      const out = [];
+      let prevP = daily[0].portfolio;
+      let prevN = daily[0].nifty50;
+      for (const [year, rows] of d3.groups(daily, (r) => r.date.slice(0, 4))) {
+        const last = rows[rows.length - 1];
+        const p = last.portfolio / prevP - 1;
+        const n = last.nifty50 / prevN - 1;
+        out.push({ year, portfolio: p, nifty50: n, difference: p - n });
+        prevP = last.portfolio;
+        prevN = last.nifty50;
+      }
+      return out;
+    },
+  });
+
+  document.querySelectorAll('.pvn [data-series-key]').forEach((el) => {
+    el.style.background = dash.colors[Number(el.getAttribute('data-series-key'))];
+  });
+</script>
+
+<script>
+  // Words in the lead, from the summary calc.
+  const pvnWord = (name, series, get) => dash.draw(name, (el) => {
+    const s = dash.data('summary');
+    el.classList.toggle('dash-skeleton', s.status === 'loading');
+    const row = s.status === 'ok' && Array.isArray(s.data) ? s.data.find((r) => r.series === series) : null;
+    el.textContent = row ? get(row) : '—';
+  });
+  pvnWord('start', 'Portfolio', (r) => pvn.lakh(r.start));
+  pvnWord('start-date', 'Portfolio', (r) => pvn.day(r.start_date));
+  pvnWord('final-p', 'Portfolio', (r) => pvn.lakh(r.final));
+  pvnWord('end-date', 'Portfolio', (r) => pvn.day(r.end_date));
+  pvnWord('final-n', 'Nifty 50', (r) => pvn.lakh(r.final));
+  pvnWord('dd-p', 'Portfolio', (r) => pvn.pct(r.max_drawdown));
+  pvnWord('dd-p-peak', 'Portfolio', (r) => pvn.day(r.dd_peak));
+  pvnWord('dd-p-trough', 'Portfolio', (r) => pvn.day(r.dd_trough));
+  pvnWord('dd-n', 'Nifty 50', (r) => pvn.pct(r.max_drawdown));
+
+  // Words from the run's settings.
+  const pvnRun = (name, get) => dash.draw(name, (el) => {
+    const s = dash.data('run');
+    el.classList.toggle('dash-skeleton', s.status === 'loading');
+    const row = s.status === 'ok' && Array.isArray(s.data) ? s.data[0] : null;
+    el.textContent = row ? get(row) : '—';
+  });
+  pvnRun('n-pos', (r) => String(r.n_positions));
+  pvnRun('product', (r) => r.product);
+  pvnRun('slippage', (r) => (r.slippage_bps ? `${r.slippage_bps} bps per fill` : 'none'));
+  pvnRun('first-trade', (r) => pvn.day(r.first_trade));
+  // Shows the sentence for the run's phase and hides the others.
+  dash.draw('phase', (el) => {
+    const s = dash.data('run');
+    const phase = s.status === 'ok' && Array.isArray(s.data) && s.data[0] ? s.data[0].phase : null;
+    el.parentElement.querySelectorAll('[data-phase]').forEach((p) => {
+      p.hidden = p.getAttribute('data-phase') !== phase;
+    });
+  });
+
+  // Tables.
+  const pvnRows = (tbody, rows, cells) => {
+    tbody.replaceChildren(...rows.map((r) => {
+      const tr = document.createElement('tr');
+      for (const text of cells(r)) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        tr.append(td);
+      }
+      return tr;
+    }));
+  };
+  const pvnTable = (name, source, cells) => dash.draw(name, (tbody) => {
+    const s = dash.data(source);
+    if (s.status === 'ok' && Array.isArray(s.data)) { pvnRows(tbody, s.data, cells); return; }
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    td.textContent = s.status === 'error' ? "Couldn't load the daily values." : '—';
+    tr.append(td);
+    tbody.replaceChildren(tr);
+  });
+  pvnTable('stats', 'summary', (r) => [r.series, pvn.lakh(r.final), pvn.spct(r.total_return), pvn.pct(r.cagr),
+    pvn.pct(r.max_drawdown), pvn.day(r.dd_trough), pvn.day(r.dd_recovered)]);
+  pvnTable('years', 'yearly', (r) => [r.year, pvn.spct(r.portfolio), pvn.spct(r.nifty50), pvn.spct(r.difference).replace('%', ' pts')]);
+</script>
+
+<script>
+  // One line chart per drawing: both series on one axis, a crosshair that
+  // snaps to the nearest day, and a tooltip with both values.
+  window.pvnChart = (el, opts) => {
+    const d = dash.data('daily');
+    el.classList.toggle('dash-skeleton', d.status === 'loading');
+    if (d.status !== 'ok' || !Array.isArray(d.data) || !d.data.length) {
+      el.replaceChildren();
+      if (d.status === 'error') {
+        const p = document.createElement('p');
+        p.className = 'pvn-fail';
+        p.textContent = "Couldn't load the daily values.";
+        el.append(p);
+      }
+      return;
+    }
+    const W = el.clientWidth;
+    if (!W) return;
+    const rows = d.data.map((r) => ({ ...r, t: pvn.parse(r.date) }));
+    const last = rows[rows.length - 1];
+    const H = opts.height;
+    el.replaceChildren();
+
+    const svg = d3.select(el).append('svg')
+      .attr('width', W).attr('height', H)
+      .attr('role', 'img').attr('tabindex', 0)
+      .attr('aria-label', opts.aria(rows[0], last));
+    const measure = (txt, cls) => {
+      const t = svg.append('text').attr('class', cls || null).text(txt);
+      const w = t.node().getComputedTextLength();
+      t.remove();
+      return w;
+    };
+
+    const fields = pvn.SERIES.map((s) => s[opts.field]);
+    const lo = d3.min(rows, (r) => d3.min(fields, (f) => r[f]));
+    const hi = d3.max(rows, (r) => d3.max(fields, (f) => r[f]));
+    const y = d3.scaleLinear().domain(opts.domain(lo, hi)).nice(5);
+    const yTicks = y.ticks(5);
+    const left = Math.ceil(d3.max(yTicks, (v) => measure(opts.tick(v)))) + 10;
+    const ends = opts.endLabel && W >= 560 ? pvn.SERIES.map((s) => `${s.label} ${opts.endLabel(last[s[opts.field]])}`) : null;
+    const right = ends ? Math.ceil(d3.max(ends, (t) => measure(t, 'pvn-end'))) + 14 : 12;
+    const m = { top: 10, right, bottom: 26, left };
+    const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.t)).range([m.left, W - m.right]);
+    y.range([H - m.bottom, m.top]);
+
+    svg.append('g').selectAll('line').data(yTicks).join('line')
+      .attr('x1', m.left).attr('x2', W - m.right).attr('y1', (v) => y(v)).attr('y2', (v) => y(v))
+      .style('stroke', 'var(--cds-chart-grid)').style('stroke-width', 1);
+    svg.append('g').selectAll('text').data(yTicks).join('text')
+      .attr('x', m.left - 8).attr('y', (v) => y(v)).attr('dy', '0.32em').attr('text-anchor', 'end')
+      .text((v) => opts.tick(v));
+    const nx = Math.max(2, Math.min(9, Math.floor((W - m.left - m.right) / 64)));
+    const gx = svg.append('g').attr('transform', `translate(0,${H - m.bottom})`)
+      .call(d3.axisBottom(x).ticks(nx).tickSizeOuter(0).tickSize(4));
+    gx.select('.domain').style('stroke', 'var(--cds-chart-axis)');
+    gx.selectAll('.tick line').style('stroke', 'var(--cds-chart-axis)');
+
+    if (opts.reference != null) {
+      const ry = y(opts.reference(rows[0]));
+      svg.append('line').attr('x1', m.left).attr('x2', W - m.right).attr('y1', ry).attr('y2', ry)
+        .style('stroke', 'var(--cds-chart-reference)').style('stroke-width', 1);
+    }
+
+    pvn.SERIES.forEach((s, k) => {
+      const f = s[opts.field];
+      svg.append('path').datum(rows)
+        .attr('d', d3.line().x((r) => x(r.t)).y((r) => y(r[f])))
+        .style('fill', 'none').style('stroke', dash.colors[k]).style('stroke-width', 2)
+        .style('stroke-linejoin', 'round').style('stroke-linecap', 'round');
+    });
+
+    if (ends) {
+      const ys = pvn.SERIES.map((s) => y(last[s[opts.field]]));
+      if (Math.abs(ys[0] - ys[1]) < 14) {
+        const mid = (ys[0] + ys[1]) / 2;
+        const up = ys[0] <= ys[1] ? 0 : 1;
+        ys[up] = mid - 7;
+        ys[1 - up] = mid + 7;
+      }
+      ends.forEach((t, k) => {
+        svg.append('text').attr('class', 'pvn-end')
+          .attr('x', W - m.right + 8).attr('y', ys[k]).attr('dy', '0.32em').text(t);
+      });
+    }
+
+    // Crosshair, dots and tooltip.
+    const hair = svg.append('line').attr('y1', m.top).attr('y2', H - m.bottom)
+      .style('stroke', 'var(--cds-chart-axis)').style('stroke-width', 1).style('display', 'none');
+    const dots = pvn.SERIES.map((s, k) => svg.append('circle').attr('r', 4)
+      .style('fill', dash.colors[k]).style('stroke', 'var(--color-panel)').style('stroke-width', 2)
+      .style('display', 'none'));
+    const tip = document.createElement('div');
+    tip.className = 'pvn-tip';
+    tip.hidden = true;
+    el.append(tip);
+    const bis = d3.bisector((r) => r.t).center;
+    let at = rows.length - 1;
+
+    const show = (i) => {
+      at = Math.max(0, Math.min(rows.length - 1, i));
+      const r = rows[at];
+      const cx = x(r.t);
+      hair.attr('x1', cx).attr('x2', cx).style('display', null);
+      dots.forEach((c, k) => c.attr('cx', cx).attr('cy', y(r[pvn.SERIES[k][opts.field]])).style('display', null));
+      const date = document.createElement('div');
+      date.className = 'pvn-tip-date';
+      date.textContent = pvn.fmtDate(r.t);
+      const lines = pvn.SERIES.map((s, k) => {
+        const row = document.createElement('div');
+        row.className = 'pvn-tip-row';
+        const key = document.createElement('span');
+        key.className = 'pvn-key';
+        key.style.background = dash.colors[k];
+        key.style.marginRight = '0';
+        const val = document.createElement('b');
+        val.textContent = opts.value(r[s[opts.field]]);
+        const name = document.createElement('span');
+        name.textContent = s.label;
+        row.append(key, val, name);
+        return row;
+      });
+      tip.replaceChildren(date, ...lines);
+      tip.hidden = false;
+      const tw = tip.offsetWidth;
+      const left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
+      tip.style.transform = `translate(${Math.max(0, left)}px, ${m.top}px)`;
+    };
+    const hide = () => {
+      hair.style('display', 'none');
+      dots.forEach((c) => c.style('display', 'none'));
+      tip.hidden = true;
+    };
+    svg.append('rect')
+      .attr('x', m.left).attr('y', m.top).attr('width', Math.max(0, W - m.left - m.right)).attr('height', H - m.top - m.bottom)
+      .style('fill', 'transparent').style('touch-action', 'pan-y')
+      .on('pointermove', (ev) => show(bis(rows, x.invert(d3.pointer(ev)[0]))))
+      .on('pointerleave', hide);
+    svg.on('focus', () => show(at)).on('blur', hide).on('keydown', (ev) => {
+      const step = ev.shiftKey ? 21 : 5;
+      if (ev.key === 'ArrowLeft') { show(at - step); ev.preventDefault(); }
+      if (ev.key === 'ArrowRight') { show(at + step); ev.preventDefault(); }
+      if (ev.key === 'Home') { show(0); ev.preventDefault(); }
+      if (ev.key === 'End') { show(rows.length - 1); ev.preventDefault(); }
+    });
+  };
+
+  dash.draw('value-chart', (el) => pvnChart(el, {
+    field: 'value',
+    height: Math.max(300, Math.min(420, Math.round(el.clientWidth * 0.5))),
+    domain: (lo, hi) => [lo * 0.95, hi * 1.03],
+    tick: pvn.lakhTick,
+    value: pvn.lakh,
+    endLabel: pvn.lakh,
+    reference: (first) => first.portfolio,
+    aria: (first, last) => `Line chart: daily value of ${pvn.lakh(first.portfolio)} in the portfolio and in the Nifty 50, ${pvn.fmtDate(first.t)} to ${pvn.fmtDate(last.t)}. Portfolio ends at ${pvn.lakh(last.portfolio)}, Nifty 50 at ${pvn.lakh(last.nifty50)}.`,
+  }));
+
+  dash.draw('drawdown-chart', (el) => pvnChart(el, {
+    field: 'dd',
+    height: Math.max(200, Math.min(260, Math.round(el.clientWidth * 0.3))),
+    domain: (lo) => [Math.min(lo * 1.05, -0.05), 0],
+    tick: d3.format('.0%'),
+    value: pvn.pct,
+    endLabel: null,
+    reference: null,
+    aria: (first, last) => `Line chart: how far the portfolio and the Nifty 50 stood below their previous high each day, ${pvn.fmtDate(first.t)} to ${pvn.fmtDate(last.t)}.`,
+  }));
+</script>

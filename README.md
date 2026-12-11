@@ -118,6 +118,11 @@ per-stock accounts into one equity curve, with its metrics and an equal-weight
 buy-and-hold of the same stocks. `scripts/run_portfolio.py CONFIG` is the real
 portfolio: every cohort stock trading out of ONE account with a fixed number of
 equal positions (`tp_zone_portfolio`), against the Nifty 50 (BENCHMARK.md §14).
+`scripts/portfolio_chart.py RUN` draws that run's money curve and drawdowns
+beside the Nifty 50 as one offline page in `charts/`, and writes the data file
+of the claude.ai dashboard "tp_zone_long portfolio vs Nifty 50": replace the
+file attached in its Sources to show a new run. Both use the same page,
+`btinfra/viz/static/portfolio.html`.
 
 To write one: subclass `Strategy`, register it by name, and run it from a
 `RunConfig`:
@@ -189,6 +194,7 @@ btinfra/
   strategy/            Strategy + BarContext + registry (no strategies)
   metrics/             equity-curve stats, trade-log stats in R, optional tearsheet
   runner/              RunConfig + run() + param sweep
+  viz/                 self-contained HTML pages: trades (trades.py), portfolio vs Nifty 50 (portfolio.py)
 strategies/            the strategies (imported by scripts, not installed)
   tp_zone_long/        turningpoint swing lows at daily/weekly DZs (README = spec)
 configs/               JSON RunConfigs, one per backtest
@@ -201,6 +207,7 @@ scripts/
   compare_batches.py   baseline vs variant batch, split by date and stock group
   batch_equity.py      a batch's per-stock accounts as one equity curve + metrics
   run_portfolio.py     one shared account over the cohort universe, N equal positions
+  portfolio_chart.py   a portfolio run's money curve beside the Nifty 50: page + dashboard data
   trade_viewer.py      draw a batch's trades, sampled by market regime, as chart pages
   nifty_by_outcome.py  how far the Nifty 50 moved over each trade, by its outcome
   build_turning_points.sh  build turningpoint's signal files for tp_zone_long, per stock

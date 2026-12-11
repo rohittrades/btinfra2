@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<!--
+  The local home of portfolio.html (btinfra/viz/portfolio.py fills the
+  __NAMES__). The page is written for the claude.ai dashboard; this wrapper
+  gives it what the dashboard would: the theme tokens below and a stand-in
+  `dash` with data, calc, loader and draw. Only what portfolio.html uses.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --color-fg: #191919; --color-fg-muted: #666666; --color-bg: #f7f7f5; --color-panel: #ffffff;
+    --color-border-line: #e7e7e7;
+    --font-anthropic-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-anthropic-serif: Georgia, "Times New Roman", serif;
+    --cds-font-size-caption: 12px; --cds-font-size-body: 14px; --cds-font-size-heading: 18px; --cds-font-size-title: 28px;
+    --cds-font-weight-medium: 500;
+    --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 12px; --cds-gap-lg: 20px; --cds-gap-xl: 32px;
+    --cds-pad-xs: 4px; --cds-pad-sm: 8px; --cds-pad-md: 12px; --cds-pad-lg: 20px; --cds-pad-xl: 32px;
+    --cds-radius: 8px;
+    --cds-chart-grid: #e7e7e7; --cds-chart-axis: #c2c2c2; --cds-chart-reference: #999999;
+    --cds-text-secondary: #666666;
+    --cds-surface-popover: #ffffff; --cds-border: #dddddd; --cds-shadow-popover: 0 2px 8px rgba(0, 0, 0, 0.12);
+    --chart-1: #257de0; --chart-2: #f47230;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-fg: #efefef; --color-fg-muted: #9c9c9c; --color-bg: #1a1a1a; --color-panel: #232323;
+      --color-border-line: #303030;
+      --cds-chart-grid: #303030; --cds-chart-axis: #555555; --cds-chart-reference: #777777;
+      --cds-text-secondary: #9c9c9c;
+      --cds-surface-popover: #2b2b2b; --cds-border: #3a3a3a; --cds-shadow-popover: 0 2px 8px rgba(0, 0, 0, 0.5);
+      --chart-1: #338ced; --chart-2: #e76624;
+    }
+  }
+  body { margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-anthropic-sans); }
+  #dash-root { max-width: 1200px; margin: 0 auto; padding: 24px; }
+  .local-footer { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin-top: var(--cds-gap-lg); }
+</style>
+<script>__LIB__</script>
+<script>
+  window.dash = (() => {
+    const FILE = __DATA__;
+    const SOURCES = ['daily', 'run'];
+    const loaders = {};
+    const calcs = {};
+    const cache = {};
+    const draws = [];
+    const api = {
+      colors: ['var(--chart-1)', 'var(--chart-2)'],
+      loader(id, spec) { loaders[id] = spec; },
+      calc(id, spec) { calcs[id] = spec; },
+      data(id) {
+        if (id in cache) return cache[id];
+        let out;
+        try {
+          if (SOURCES.includes(id)) {
+            out = { status: 'ok', data: loaders[id] ? loaders[id].fn({ answer: FILE }) : FILE.rows };
+          } else if (calcs[id]) {
+            const inputs = calcs[id].inputs.map((i) => api.data(i));
+            const failed = inputs.find((r) => r.status !== 'ok');
+            out = failed || { status: 'ok', data: calcs[id].fn(...inputs.map((r) => r.data)) };
+          } else {
+            throw new Error(`no dataset "${id}"`);
+          }
+        } catch (err) {
+          console.error(err);
+          out = { status: 'error', data: null, error: String(err) };
+        }
+        return (cache[id] = out);
+      },
+      draw(name, fn) {
+        if (fn) draws.push([name, fn]);
+        else run(name);
+      },
+      params() { return {}; },
+      setParams() {},
+      setLink() {},
+    };
+    const run = (only) => {
+      for (const [name, fn] of draws) {
+        if (only && name !== only) continue;
+        document.querySelectorAll(`[data-draw="${name}"]`).forEach((el) => {
+          try { fn(el); } catch (err) { console.error(`drawing ${name}:`, err); }
+        });
+      }
+    };
+    addEventListener('DOMContentLoaded', () => {
+      run();
+      let width = innerWidth;
+      let timer = 0;
+      addEventListener('resize', () => {
+        if (innerWidth === width) return;
+        width = innerWidth;
+        clearTimeout(timer);
+        timer = setTimeout(() => run(), 120);
+      });
+    });
+    return api;
+  })();
+</script>
+</head>
+<body>
+<div id="dash-root">
+__PAGE__
+<p class="local-footer">__FOOTER__</p>
+</div>
+</body>
+</html>
