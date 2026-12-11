@@ -1,0 +1,30 @@
+{
+  "name": "tp_zone_portfolio_60l",
+  "strategy": "tp_zone_portfolio",
+  "phase": "tune",
+  "signals_dir": "/Users/rohitchaudhary/SuperTrader/databases/turning_points",
+  "strategy_params": {
+    "maps": [
+      "day"
+    ],
+    "classes": [
+      "in_band",
+      "through_band"
+    ],
+    "tp_types": [
+      "standard",
+      "extended"
+    ],
+    "zone_filters": {},
+    "stop_depth_datr": 0.25,
+    "rrr": 2.5,
+    "n_positions": 15,
+    "time_stop_bars": 105,
+    "charges_reserve": 0.002,
+    "seed": 0
+  },
+  "interval": "60minute",
+  "initial_capital": 6000000.0,
+  "product": "delivery",
+  "slippage_bps": 0.0
+}

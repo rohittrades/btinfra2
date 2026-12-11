@@ -115,7 +115,9 @@ and adds a per-stock table and the trades of all stocks pooled.
 without and with a filter) before and after a date, including the R of the
 trades the variant removed. `scripts/batch_equity.py BATCH` adds a batch's
 per-stock accounts into one equity curve, with its metrics and an equal-weight
-buy-and-hold of the same stocks.
+buy-and-hold of the same stocks. `scripts/run_portfolio.py CONFIG` is the real
+portfolio: every cohort stock trading out of ONE account with a fixed number of
+equal positions (`tp_zone_portfolio`), against the Nifty 50 (BENCHMARK.md §14).
 
 To write one: subclass `Strategy`, register it by name, and run it from a
 `RunConfig`:
@@ -198,6 +200,7 @@ scripts/
   build_tune_batch.py  build every cohort stock's signal files, each from its own start
   compare_batches.py   baseline vs variant batch, split by date and stock group
   batch_equity.py      a batch's per-stock accounts as one equity curve + metrics
+  run_portfolio.py     one shared account over the cohort universe, N equal positions
   trade_viewer.py      draw a batch's trades, sampled by market regime, as chart pages
   nifty_by_outcome.py  how far the Nifty 50 moved over each trade, by its outcome
   build_turning_points.sh  build turningpoint's signal files for tp_zone_long, per stock
@@ -206,6 +209,7 @@ scripts/smoke/
   smoke_engine.py      engine vs hand-computed numbers
   smoke_fills.py       explicit fills at named prices; same-bar re-mark
   smoke_tp_zone_long.py  each exit path, sizing/cap, P&L reconciliation, look-ahead cut
+  smoke_tp_zone_portfolio.py  same trades as tp_zone_long; positions, ties, cash, own bars
   smoke_features.py    feature seam, in-process fake API
   smoke_data.py        parquet OHLCV integrity (+ API catalog)
   smoke_api.py         API source vs parquet; index + equal-weight index

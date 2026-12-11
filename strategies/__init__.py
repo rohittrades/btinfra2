@@ -5,6 +5,6 @@ them (`strategy="tp_zone_long"`). It is not installed into the venv: scripts put
 the repo root on `sys.path` and `import strategies` (see scripts/run_backtest.py).
 """
 
-from .tp_zone_long import TpZoneLong
+from .tp_zone_long import TpZoneLong, TpZonePortfolio
 
-__all__ = ["TpZoneLong"]
+__all__ = ["TpZoneLong", "TpZonePortfolio"]
