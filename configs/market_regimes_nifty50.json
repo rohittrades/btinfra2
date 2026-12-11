@@ -1,0 +1,12 @@
+{
+  "index": "NIFTY50",
+  "basis": "Nifty 50 daily closes. Boundaries are the index's major closing highs and lows of 2015-2022: a bear runs from the session after a major high to the low of a decline of 20% or more; a bull from the session after that low to the high that ended the advance; sideways from there, while the index ranged without a 20% fall (2018-19: largest fall 14.6%, 2021-22: 17.0%). Each period ends on its pivot session, inclusive. Labels use hindsight: they describe what the market did, and cannot be used as an entry filter as they stand.",
+  "periods": [
+    {"name": "2015-16 bear",   "regime": "bear",     "start": "2015-03-04", "end": "2016-02-25", "pivots": "high 2015-03-03 8996.2 -> low 2016-02-25 6970.6"},
+    {"name": "2016-18 bull",   "regime": "bull",     "start": "2016-02-26", "end": "2018-01-29", "pivots": "low 2016-02-25 6970.6 -> high 2018-01-29 11130.4"},
+    {"name": "2018-20 range",  "regime": "sideways", "start": "2018-01-30", "end": "2020-01-14", "pivots": "high 2018-01-29 11130.4 -> high 2020-01-14 12362.3, range 9998-12362"},
+    {"name": "2020 crash",     "regime": "bear",     "start": "2020-01-15", "end": "2020-03-23", "pivots": "high 2020-01-14 12362.3 -> low 2020-03-23 7610.2"},
+    {"name": "2020-21 bull",   "regime": "bull",     "start": "2020-03-24", "end": "2021-10-18", "pivots": "low 2020-03-23 7610.2 -> high 2021-10-18 18477.0"},
+    {"name": "2021-22 range",  "regime": "sideways", "start": "2021-10-19", "end": "2022-12-31", "pivots": "high 2021-10-18 18477.0 -> tune end, range 15294-18812"}
+  ]
+}

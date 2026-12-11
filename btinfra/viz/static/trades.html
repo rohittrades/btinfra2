@@ -1,0 +1,428 @@
+<!doctype html>
+<!--
+  Page template for btinfra/viz/trades.py, which fills in three placeholders: the
+  title, the Lightweight Charts library (inlined so the file works offline) and
+  the data (render_trades_page's `data` dict).
+-->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  :root { --bg:#131722; --panel:#181c27; --line:#2a2e39; --fg:#d1d4dc; --dim:#787b86;
+          --win:#66bb6a; --loss:#ef5350; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel);
+    display:flex; flex-wrap:wrap; align-items:center; gap:6px 18px; }
+  h1 { font-size:15px; font-weight:600; margin:0; }
+  h1 a { color:var(--dim); text-decoration:none; font-weight:400; margin-right:6px; }
+  h1 a:hover { color:var(--fg); }
+  .nav { display:flex; align-items:center; gap:6px; }
+  button, select { background:var(--bg); color:var(--fg); border:1px solid var(--line);
+    border-radius:4px; padding:2px 9px; font:inherit; font-size:12px; cursor:pointer; }
+  button:hover, select:hover { border-color:#3a3f4d; }
+  .facts { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:12px; align-items:center; }
+  .k { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.04em; margin-right:4px; }
+  .v { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .win { color:var(--win); } .loss { color:var(--loss); }
+  .badge { display:inline-block; padding:0 7px; border-radius:3px; font-size:11px; font-weight:600;
+    letter-spacing:.05em; text-transform:uppercase; color:#131722; }
+  .key { color:var(--dim); font-size:11px; margin-left:auto; }
+  .key i { display:inline-block; width:18px; height:9px; margin:0 4px 0 10px; vertical-align:middle; }
+  #main { flex:1; min-height:0; display:flex; }
+  #grid { flex:1; min-width:0; min-height:0; display:grid; grid-template-columns:1fr 1fr 1fr;
+    grid-template-rows:9fr 11fr; gap:1px; background:var(--line); }
+  .pane { position:relative; background:var(--bg); min-height:0; min-width:0; }
+  .pane.wide { grid-column:span 3; }
+  .chart { position:absolute; inset:0; }
+  .plabel { position:absolute; top:6px; left:10px; z-index:5; pointer-events:none;
+    font-size:11px; color:var(--dim); background:rgba(19,23,34,.88);
+    border:1px solid var(--line); border-radius:4px; padding:2px 8px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:calc(100% - 80px); }
+  .plabel b { color:var(--fg); letter-spacing:.06em; }
+  #side { width:330px; flex:none; border-left:1px solid var(--line); background:var(--panel);
+    padding:10px 12px; overflow:auto; font-size:12px; }
+  #side h2 { font-size:11px; font-weight:600; margin:12px 0 4px; color:var(--dim);
+    text-transform:uppercase; letter-spacing:.06em; }
+  #side h2:first-child { margin-top:0; }
+  #side table { width:100%; border-collapse:collapse; }
+  #side td { padding:2px 0; border-bottom:1px solid #1e222d; vertical-align:top; }
+  #side td:first-child { color:var(--dim); width:44%; }
+  #side td:last-child { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; text-align:right; }
+  .note { color:var(--dim); font-size:11px; line-height:1.6; margin-top:12px; }
+</style></head><body>
+<header>
+  <h1 id="h1"></h1>
+  <div class="nav">
+    <button id="prev" type="button" title="previous trade (←)">◀</button>
+    <select id="pick"></select>
+    <button id="next" type="button" title="next trade (→)">▶</button>
+  </div>
+  <div class="facts" id="facts"></div>
+  <div class="key" id="key"></div>
+</header>
+<div id="main">
+  <div id="grid"></div>
+  <aside id="side"></aside>
+</div>
+<script>__LIB__</script>
+<script>
+const DATA = __DATA__;
+const $ = id => document.getElementById(id);
+const RC = DATA.regime_colors;
+const COL = { entry: "#42a5f5", stop: "#ef5350", target: "#66bb6a", tp: "#ffd54f",
+              time: "#b0bec5", DZ: "#26a69a", SZ: "#ef5350" };
+const LS = LightweightCharts.LineStyle;
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const candles = a => a.map(r => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] }));
+const signed = (v, d = 2) => v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(d);
+const pct = v => v == null ? "—" : signed(v) + "%";
+
+$("h1").innerHTML = (DATA.index_href ? `<a href="${DATA.index_href}" title="all samples">◂ index</a>` : "")
+  + DATA.title;
+$("key").innerHTML =
+  `<i style="background:${rgba(COL.target, .2)};border:1px solid ${COL.target}"></i>reward`
+  + `<i style="background:${rgba(COL.stop, .2)};border:1px solid ${COL.stop}"></i>risk`
+  + `<i style="background:${rgba(COL.DZ, .25)};border:1px solid ${COL.DZ}"></i>DZ`
+  + `<i style="background:${rgba(COL.SZ, .25)};border:1px solid ${COL.SZ}"></i>SZ`
+  + `<i style="border:1px dashed var(--dim)"></i>broken`
+  + Object.entries(RC).map(([r, c]) => `<i style="background:${rgba(c, .35)}"></i>${r}`).join("");
+
+// ---- a box between two bar times: a series primitive drawn under the candles ----
+class Box {
+  constructor(o) { Object.assign(this, { alpha: 0.18, faint: false, dashed: false, mid: null }, o);
+                   this._s = null; this._c = null; }
+  attached(p) { this._s = p.series; this._c = p.chart; }
+  detached() { this._s = this._c = null; }
+  updateAllViews() {}
+  paneViews() {
+    const b = this;
+    return [{ zOrder: () => "bottom", renderer: () => ({ draw(target) {
+      if (!b._s || !b._c) return;
+      target.useBitmapCoordinateSpace(sc => {
+        const ctx = sc.context, rx = sc.horizontalPixelRatio, ry = sc.verticalPixelRatio;
+        const ts = b._c.timeScale();
+        const x1 = ts.timeToCoordinate(b.t1), x2 = ts.timeToCoordinate(b.t2);
+        const y1 = b._s.priceToCoordinate(b.hi), y2 = b._s.priceToCoordinate(b.lo);
+        if (x1 == null || x2 == null || y1 == null || y2 == null) return;
+        const bx1 = Math.round(Math.min(x1, x2) * rx), bx2 = Math.round(Math.max(x1, x2) * rx);
+        const by1 = Math.round(Math.min(y1, y2) * ry), by2 = Math.round(Math.max(y1, y2) * ry);
+        const w = Math.max(2, bx2 - bx1), h = Math.max(1, by2 - by1);
+        ctx.save();
+        ctx.globalAlpha = b.faint ? b.alpha * 0.5 : b.alpha; ctx.fillStyle = b.color;
+        ctx.fillRect(bx1, by1, w, h);
+        ctx.globalAlpha = b.faint ? 0.55 : 0.95; ctx.strokeStyle = b.color; ctx.lineWidth = Math.round(rx);
+        if (b.dashed) ctx.setLineDash([5 * rx, 3 * rx]);
+        ctx.strokeRect(bx1 + .5, by1 + .5, w - 1, h - 1);
+        if (b.mid != null) {
+          const ym = b._s.priceToCoordinate(b.mid);
+          if (ym != null) { ctx.setLineDash([2 * rx, 3 * rx]); ctx.beginPath();
+            ctx.moveTo(bx1, Math.round(ym * ry)); ctx.lineTo(bx1 + w, Math.round(ym * ry)); ctx.stroke(); }
+        }
+        ctx.setLineDash([]);
+        // The label starts at the box's left edge, or the pane's when the box runs off it.
+        if (b.label && bx2 > 0) {
+          const lx = Math.max(bx1, 0) + 3 * rx;
+          ctx.globalAlpha = b.faint ? .7 : .95; ctx.fillStyle = b.color;
+          ctx.font = `bold ${Math.round(10 * ry)}px ui-monospace,Menlo,monospace`;
+          if (b.below) { ctx.textBaseline = "top"; ctx.fillText(b.label, lx, by2 + 3 * ry); }
+          else { ctx.textBaseline = "bottom"; ctx.fillText(b.label, lx, by1 - 3 * ry); }
+        }
+        ctx.restore();
+      });
+    } }) }];
+  }
+}
+
+// ---- panes ----------------------------------------------------------------
+function makePane(cls, intraday) {
+  const el = document.createElement("div"); el.className = "pane " + cls;
+  el.innerHTML = `<div class="chart"></div><div class="plabel"></div>`;
+  $("grid").appendChild(el);
+  const chart = LightweightCharts.createChart(el.querySelector(".chart"), {
+    layout: { background: { color: "#131722" }, textColor: "#d1d4dc" },
+    grid: { vertLines: { color: "#1e222d" }, horzLines: { color: "#1e222d" } },
+    rightPriceScale: { borderColor: "#2a2e39", scaleMargins: { top: 0.08, bottom: 0.08 } },
+    timeScale: { borderColor: "#2a2e39", timeVisible: intraday, secondsVisible: false, rightOffset: 3 },
+    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+    localization: { locale: "en-IN" },
+  });
+  const pane = { el, chart, label: el.querySelector(".plabel"), times: [], boxes: [], lines: [],
+                 extent: null, range: null };
+  new ResizeObserver(() => {
+    chart.resize(el.clientWidth, el.clientHeight);
+    if (pane.range) chart.timeScale().setVisibleLogicalRange(pane.range);
+  }).observe(el);
+  return pane;
+}
+// Keep the levels that matter on screen, not just the bars in view.
+const keepExtent = pane => original => {
+  const r = original();
+  if (r && pane.extent) {
+    r.priceRange.minValue = Math.min(r.priceRange.minValue, pane.extent.lo);
+    r.priceRange.maxValue = Math.max(r.priceRange.maxValue, pane.extent.hi);
+  }
+  return r;
+};
+const candleOpts = pane => ({
+  upColor: "#26a69a", downColor: "#ef5350", borderUpColor: "#26a69a", borderDownColor: "#ef5350",
+  wickUpColor: "#26a69a", wickDownColor: "#ef5350", lastValueVisible: false,
+  priceLineVisible: false, autoscaleInfoProvider: keepExtent(pane) });
+
+const NIFTY = makePane("", false), WEEK = makePane("", false), DAY = makePane("", false),
+      H60 = makePane("wide", true);
+for (const pane of [NIFTY, WEEK, DAY, H60]) pane.series = pane.chart.addCandlestickSeries(candleOpts(pane));
+
+// Nifty: a close line over its regime periods, each a full-height band.
+class RegimeBands {
+  constructor(spans) { this.spans = spans; this._s = null; this._c = null; }
+  attached(p) { this._s = p.series; this._c = p.chart; }
+  detached() { this._s = this._c = null; }
+  updateAllViews() {}
+  paneViews() {
+    const b = this;
+    return [{ zOrder: () => "bottom", renderer: () => ({ draw(target) {
+      if (!b._c) return;
+      target.useBitmapCoordinateSpace(sc => {
+        const ctx = sc.context, rx = sc.horizontalPixelRatio, ry = sc.verticalPixelRatio;
+        const ts = b._c.timeScale(), half = ts.options().barSpacing / 2;
+        ctx.save();
+        ctx.font = `bold ${Math.round(10 * ry)}px ui-monospace,Menlo,monospace`;
+        ctx.textBaseline = "bottom";
+        for (const s of b.spans) {
+          const x1 = ts.timeToCoordinate(s.t1), x2 = ts.timeToCoordinate(s.t2);
+          if (x1 == null || x2 == null) continue;
+          const bx1 = Math.round((x1 - half) * rx), bx2 = Math.round((x2 + half) * rx);
+          if (bx2 <= 0 || bx1 >= sc.bitmapSize.width) continue;
+          ctx.globalAlpha = .13; ctx.fillStyle = s.color;
+          ctx.fillRect(bx1, 0, bx2 - bx1, sc.bitmapSize.height);
+          const lx = Math.max(bx1, 0) + 4 * rx;
+          if (bx2 - lx < ctx.measureText(s.regime).width + 4 * rx) continue;
+          ctx.globalAlpha = .8;
+          ctx.fillText(s.regime, lx, sc.bitmapSize.height - 4 * ry);
+        }
+        ctx.restore();
+      });
+    } }) }];
+  }
+}
+NIFTY.series.setData(candles(DATA.nifty.candles));
+NIFTY.times = DATA.nifty.candles.map(r => r[0]);
+{
+  const spans = [], R = DATA.nifty.regime;
+  for (let i = 0; i < R.length; i++) {
+    if (!R[i]) continue;
+    if (spans.length && spans[spans.length - 1].regime === R[i] && spans[spans.length - 1].end === i - 1)
+      { spans[spans.length - 1].end = i; spans[spans.length - 1].t2 = NIFTY.times[i]; }
+    else spans.push({ regime: R[i], color: RC[R[i]], end: i, t1: NIFTY.times[i], t2: NIFTY.times[i] });
+  }
+  NIFTY.series.attachPrimitive(new RegimeBands(spans));
+}
+
+// Index of the last bar starting at or before `t`; 0 if `t` precedes them all.
+function barAt(pane, t) {
+  let lo = 0, hi = pane.times.length - 1, ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (pane.times[mid] <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans;
+}
+const snap = (pane, t) => pane.times[barAt(pane, t)];
+const dayOf = t => t - (t % 86400);
+
+function clear(pane) {
+  for (const b of pane.boxes) pane.series.detachPrimitive(b);
+  for (const l of pane.lines) pane.series.removePriceLine(l);
+  pane.boxes = []; pane.lines = [];
+}
+function attach(pane, boxes) { pane.boxes = boxes; boxes.forEach(b => pane.series.attachPrimitive(b)); }
+function frame(pane, from, to) {
+  pane.range = { from, to };
+  pane.chart.timeScale().setVisibleLogicalRange(pane.range);
+}
+// The trade as two boxes, entry to exit: reward (entry..target) and risk (stop..entry).
+function tradeBoxes(pane, tr, t1, t2, labels) {
+  return [
+    new Box({ t1, t2, lo: tr.entry_px, hi: tr.target, color: COL.target, alpha: .14,
+              label: labels ? `target ${tr.target}` : null, below: false }),
+    new Box({ t1, t2, lo: tr.stop, hi: tr.entry_px, color: COL.stop, alpha: .14,
+              label: labels ? `stop ${tr.stop}` : null, below: true }),
+  ];
+}
+function axisLabels(pane, tr) {
+  for (const [price, color, title] of [[tr.target, COL.target, "target"],
+                                       [tr.entry_px, COL.entry, "entry"],
+                                       [tr.stop, COL.stop, "stop"]])
+    pane.lines.push(pane.series.createPriceLine({ price, color, lineWidth: 1, lineVisible: false,
+                                                  axisLabelVisible: true, title }));
+}
+const exitColor = tr => tr.exit_reason === "time" || tr.exit_reason === "end" ? COL.time
+                      : tr.win ? COL.target : COL.stop;
+const zoneLabel = z => `${z.type} ${z.state === "broken" ? "broken " + z.broken_at : "#" + z.rank + " " + z.cat}`;
+
+// A zone map's pane: its zones from where each starts to the entry (a broken one
+// to where it broke), the trade's boxes, and the entry and exit.
+function zonePane(pane, tr, bars, zones, name, before, after, note) {
+  clear(pane);
+  pane.series.setData(candles(bars)); pane.times = bars.map(r => r[0]);
+  const e = barAt(pane, dayOf(tr.entry_t)), x = barAt(pane, dayOf(tr.exit_t));
+  const boxes = zones.map(z => new Box({
+    t1: snap(pane, z.t1), t2: z.t2 == null ? pane.times[e] : snap(pane, z.t2),
+    lo: z.lo, hi: z.hi, color: COL[z.type], alpha: .2, dashed: z.state === "broken",
+    faint: z.state === "broken" || z.rank > 1, below: z.type === "DZ", label: zoneLabel(z) }));
+  boxes.push(...tradeBoxes(pane, tr, pane.times[e], pane.times[x], false));
+  attach(pane, boxes);
+  const xc = exitColor(tr);
+  pane.series.setMarkers(e === x
+    ? [{ time: pane.times[e], position: "belowBar", shape: "arrowUp", color: COL.entry, text: "entry · exit" }]
+    : [{ time: pane.times[e], position: "belowBar", shape: "arrowUp", color: COL.entry, text: "entry" },
+       { time: pane.times[x], position: "aboveBar", shape: "arrowDown", color: xc, text: "exit" }]);
+  // Framed to the trade and the closest DZ; #2, #3 and the SZs may run off-pane.
+  const dz1 = zones.find(z => z.type === "DZ" && z.rank === 1);
+  const lv = [tr.stop, tr.target, ...(dz1 ? [dz1.lo, dz1.hi] : [])];
+  pane.extent = { lo: Math.min(...lv), hi: Math.max(...lv) };
+  const dzStart = dz1 ? barAt(pane, dz1.t1) : e;
+  frame(pane, Math.min(e - before, dzStart - 4), x + after);
+  const types = new Set(zones.filter(z => z.state === "intact").map(z => z.type));
+  const none = ["DZ", "SZ"].filter(t => !types.has(t));
+  pane.label.innerHTML = `<b>${tr.symbol} · ${name}</b> · ${note}`
+    + (none.length ? ` · no intact ${none.join(", ")}` : "");
+}
+
+// ---- one trade ------------------------------------------------------------
+function show(k) {
+  const tr = DATA.trades[k];
+  const dz1 = tr.zones.find(z => z.type === "DZ" && z.rank === 1);
+  const sz1 = tr.zones.find(z => z.type === "SZ" && z.rank === 1);
+  const wdz1 = tr.wzones.find(z => z.type === "DZ" && z.rank === 1);
+  const xc = exitColor(tr);
+  const exitText = `${tr.exit_reason} ${signed(tr.r_net)}R`;
+
+  // 60minute: the trade itself
+  clear(H60);
+  H60.series.setData(candles(tr.h60)); H60.times = tr.h60.map(r => r[0]);
+  {
+    const e = barAt(H60, tr.entry_t), x = barAt(H60, tr.exit_t), tp = barAt(H60, tr.extreme_t);
+    const boxes = tradeBoxes(H60, tr, H60.times[e], H60.times[x], true);
+    const left = H60.times[0];
+    if (dz1) boxes.push(new Box({ t1: Math.max(left, snap(H60, dz1.t1)), t2: H60.times[e], lo: dz1.lo,
+      hi: dz1.hi, mid: dz1.mid, color: COL.DZ, alpha: .16, below: true,
+      label: `daily DZ #1 ${dz1.cat} · mid ${dz1.mid} ± ${DATA.band_datr} dATR` }));
+    if (sz1) boxes.push(new Box({ t1: Math.max(left, snap(H60, sz1.t1)), t2: H60.times[e], lo: sz1.lo,
+      hi: sz1.hi, mid: sz1.mid, color: COL.SZ, alpha: .12, faint: true, below: false,
+      label: `daily SZ #1 ${sz1.cat}` }));
+    attach(H60, boxes);
+    axisLabels(H60, tr);
+    H60.series.setMarkers([
+      { time: H60.times[tp], position: "belowBar", shape: "circle", color: COL.tp, text: "swing low" },
+      { time: H60.times[e], position: "belowBar", shape: "arrowUp", color: COL.entry, text: "entry" },
+      { time: H60.times[x], position: tr.win ? "aboveBar" : "belowBar", shape: tr.win ? "arrowDown" : "arrowUp",
+        color: xc, text: exitText },
+    ].sort((a, b) => a.time - b.time));
+    const lv = [tr.stop, tr.target, ...(dz1 ? [dz1.lo, dz1.hi] : [])];
+    H60.extent = { lo: Math.min(...lv), hi: Math.max(...lv) };
+    frame(H60, Math.min(tp - 12, e - 50), x + 14);
+    H60.label.innerHTML = `<b>${tr.symbol} · 60MINUTE</b> · the trade · ${tr.bars_held} bars held`
+      + ` · zones drawn as mid ± ${DATA.band_datr} daily ATR`;
+  }
+
+  // week and day: each map's zones as they stood at the decision bar
+  zonePane(WEEK, tr, tr.week, tr.wzones, "WEEK", 80, 10, "zones at entry · context");
+  zonePane(DAY, tr, tr.day, tr.zones, "DAY", 90, 15, "zones at entry · the entry's map");
+
+  // Nifty 50: the market around it
+  {
+    const e = barAt(NIFTY, dayOf(tr.entry_t)), x = barAt(NIFTY, dayOf(tr.exit_t));
+    NIFTY.series.setMarkers([
+      { time: NIFTY.times[e], position: "belowBar", shape: "arrowUp", color: COL.entry, text: "entry" },
+      { time: NIFTY.times[x], position: "aboveBar", shape: "arrowDown", color: xc, text: "exit" },
+    ].sort((a, b) => a.time - b.time));
+    frame(NIFTY, e - 130, x + 40);
+    NIFTY.label.innerHTML = `<b>NIFTY 50 · DAY</b> · <span style="color:${RC[tr.regime]}">${tr.regime}</span> · ${tr.period}`;
+  }
+
+  const res = tr.win ? "win" : "loss";
+  $("facts").innerHTML = [
+    ["trade", `${k + 1}/${DATA.trades.length}`],
+    ["", `<b>${tr.symbol}</b>`],
+    ["regime", `<span class="badge" style="background:${RC[tr.regime]}">${tr.regime}</span> ${tr.period}`],
+    ["result", `<span class="${res}">${signed(tr.r_net)}R</span> ${tr.exit_reason}`],
+    ["entry", tr.entry_ts],
+  ].map(([k_, v]) => `<span>${k_ ? `<span class="k">${k_}</span>` : ""}<span class="v">${v}</span></span>`).join("");
+
+  const rows = r => `<table>${r.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("")}</table>`;
+  const stopPct = (tr.stop / tr.entry_px - 1) * 100, tgtPct = (tr.target / tr.entry_px - 1) * 100;
+  $("side").innerHTML =
+    `<h2>Trade · lot ${tr.lot}</h2>` + rows([
+      ["entry", `${tr.entry_ts} @ ${tr.entry_px}`],
+      ["stop", `${tr.stop} (${signed(stopPct)}%)`],
+      ["target", `${tr.target} (${signed(tgtPct)}%)`],
+      ["risk / share", `${tr.risk}`],
+      ["exit", `${tr.exit_ts} @ ${tr.exit_px}`],
+      ["exit reason", `<span style="color:${xc}">${tr.exit_reason}</span>`],
+      ["bars held", tr.bars_held],
+      ["R gross", signed(tr.r_gross, 3)],
+      ["costs", `${tr.cost_r.toFixed(3)}R`],
+      ["R net", `<span class="${res}">${signed(tr.r_net, 3)}</span>`],
+      ["best while open", `${signed(tr.mfe_r)}R`],
+      ["worst while open", `${signed(-tr.mae_r)}R`],
+    ]) +
+    `<h2>Signal · turning point #${tr.tp}</h2>` + rows([
+      ["type", tr.tp_type],
+      ["swing low", `${tr.extreme_ts} @ ${tr.extreme_px}`],
+      ["move", `${tr.move_atr} ATR (60m)`],
+      ["class vs DZ #1", tr.day_class],
+      ["offset from mid", `${signed(tr.offset_datr)} dATR`],
+      ["daily ATR(28)", tr.day_atr],
+    ]) +
+    (dz1 ? `<h2>Daily DZ #1</h2>` + rows([
+      ["origin", dz1.origin],
+      ["start", `${dz1.start} (${tr.dz1_age} sessions before)`],
+      ["band mid", dz1.mid],
+      ["move size", dz1.cat],
+      ["trend / regime", `${dz1.trend} / ${dz1.zregime}`],
+      ["displacement", dz1.disp],
+    ]) : "") +
+    (wdz1 ? `<h2>Weekly DZ #1 · context</h2>` + rows([
+      ["class vs weekly DZ #1", tr.week_class],
+      ["offset from mid", `${signed(tr.week_offset_datr)} dATR`],
+      ["origin", wdz1.origin],
+      ["start", `${wdz1.start} (${tr.wdz1_age} weeks before)`],
+      ["band mid", wdz1.mid],
+      ["move size", wdz1.cat],
+      ["trend / regime", `${wdz1.trend} / ${wdz1.zregime}`],
+    ]) : `<h2>Weekly DZ #1 · context</h2>` + rows([["", "no intact weekly DZ"]])) +
+    `<h2>Market</h2>` + rows([
+      ["regime", `<span style="color:${RC[tr.regime]}">${tr.regime}</span>`],
+      ["period", `${tr.period}<br>${tr.period_span}`],
+      ["Nifty, 20 sessions before", pct(tr.nifty_pre20)],
+      ["Nifty, entry to exit", pct(tr.nifty_trade)],
+    ]) +
+    `<div class="note">Best and worst while open count the bars after the entry and before the
+      exit in full, and the exit bar only at its fill (in full for a time exit). Nifty changes run
+      from the last close before the entry session. Regimes are labelled with hindsight.</div>`;
+
+  $("pick").value = String(k);
+  history.replaceState(null, "", `#${k + 1}`);
+}
+
+// ---- navigation --------------------------------------------------------------
+let current = 0;
+$("pick").innerHTML = DATA.trades.map((tr, k) =>
+  `<option value="${k}">${k + 1}. ${tr.symbol} ${tr.entry_ts.slice(0, 10)} ${signed(tr.r_net)}R ${tr.regime}</option>`).join("");
+const go = k => { current = Math.max(0, Math.min(DATA.trades.length - 1, k)); show(current); };
+$("prev").onclick = () => go(current - 1);
+$("next").onclick = () => go(current + 1);
+$("pick").onchange = e => go(Number(e.target.value));
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowLeft") go(current - 1);
+  if (e.key === "ArrowRight") go(current + 1);
+});
+const fromHash = parseInt(location.hash.slice(1), 10);
+requestAnimationFrame(() => go(Number.isFinite(fromHash) ? fromHash - 1 : 0));
+</script></body></html>
